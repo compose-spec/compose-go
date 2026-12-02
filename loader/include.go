@@ -173,6 +173,14 @@ func (i *includer) apply(r *types.IncludeConfig) error {
 	if err := i.resolveEnvFiles(r); err != nil {
 		return err
 	}
+	if listening {
+		for _, f := range r.EnvFile {
+			i.options.ProcessEvent(EventFile, map[string]any{
+				"path":   f,
+				"source": "env_file",
+			})
+		}
+	}
 
 	envFromFile, err := dotenv.GetEnvFromFile(i.environment, r.EnvFile)
 	if err != nil {
