@@ -41,10 +41,7 @@ func TestLocalResourceLoaderIsIdempotent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ref := filepath.Join("sub", "c.yml")
-			if dir == "" {
-				ref = filepath.Join("proj", ref)
-			}
-			if dir == "." {
+			if dir == "" || dir == "." {
 				ref = filepath.Join("proj", ref)
 			}
 			l := newLocalResourceLoader(dir)

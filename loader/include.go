@@ -343,10 +343,7 @@ func (i *includer) projectDirectory() string {
 			return local.dir
 		}
 	}
-	if abs, err := filepath.Abs(i.workingDir); err == nil {
-		return abs
-	}
-	return i.workingDir
+	return newLocalResourceLoader(i.workingDir).dir
 }
 
 // checkRelativeEnvFile resolves a relative env file against the project
