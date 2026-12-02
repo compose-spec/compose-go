@@ -456,19 +456,20 @@ func TestIncludeSkipsLoadersNotAcceptingPath(t *testing.T) {
 }
 
 // remoteLoader stands for the remote resource loaders (git, OCI) of Docker
-// Compose: it serves a local copy of a reference, and its Dir is keyed by the
-// reference, so it returns nothing for the path of the local copy.
+// Compose: it serves a local copy of a reference, and, like the git loader
+// for a reference to a subdirectory, its Dir returns the root of its checkout
+// rather than the directory of that copy.
 type remoteLoader struct{ root string }
 
 func (remoteLoader) Accept(p string) bool { return strings.HasPrefix(p, "remote:") }
 func (l remoteLoader) Load(_ context.Context, p string) (string, error) {
 	return filepath.Join(l.root, strings.TrimPrefix(p, "remote:"), "compose.yaml"), nil
 }
-func (remoteLoader) Dir(string) string { return "" }
+func (l remoteLoader) Dir(string) string { return l.root }
 
 // The relative paths of a file served by a remote resource loader, and of the
 // files it includes, are resolved against the directory of its local copy,
-// although the remote loader does not tell it.
+// whatever the remote loader's Dir returns.
 // https://github.com/compose-spec/compose-spec/blob/main/14-include.md#path
 func TestIncludeRelativePathsOfARemoteFile(t *testing.T) {
 	root := t.TempDir()
@@ -535,8 +536,17 @@ func TestWorkingDirectoryIsTransparent(t *testing.T) {
 	t.Chdir(root)
 	writeTransparencyFixture(t, root)
 
-	want := modelPaths(t, root, filepath.Join(root, "proj"))
-	for name, wd := range map[string]string{"relative": "proj", "dot slash": "./proj"} {
+	want := absolutePaths(map[string][]string{
+		"a":  {"a.env", "e/b3", "e/ve", "e/ve3", "va"},
+		"ap": {"abs"},
+		"b":  {"b", "b/b.env", "b/vb"},
+		"c":  {"c", "c/vc", "e/ve2"},
+		"d":  {"b/d/d.env", "b/d/dd"},
+		"p":  {"other", "other/p.env"},
+		"x":  {"x"},
+		"y":  {"x"},
+	}, filepath.Join(root, "proj"))
+	for name, wd := range map[string]string{"absolute": filepath.Join(root, "proj"), "relative": "proj", "dot slash": "./proj"} {
 		t.Run(name, func(t *testing.T) {
 			assert.DeepEqual(t, absolutePaths(modelPaths(t, root, wd), root), want)
 		})
@@ -549,10 +559,10 @@ func TestWorkingDirectoryIsTransparent(t *testing.T) {
 
 func writeTransparencyFixture(t *testing.T, root string) {
 	t.Helper()
-	files := map[string]string{
+	writeTree(t, root, fileTree{
 		"proj/a.yml": "include:\n  - b/b.yml\n  - path: [x/x.yml, x/y.yml]\n  - path: pd/p.yml\n    project_directory: other\n" +
 			"  - path: ap/ap.yml\n    project_directory: " + filepath.Join(root, "proj", "abs") + "\n" +
-			"services:\n  a:\n    build: .\n    env_file: [a.env]\n    volumes: [./va:/va]\n    extends:\n      file: e/e.yml\n      service: e\n",
+			"services:\n  a:\n    env_file: [a.env]\n    volumes: [./va:/va]\n    extends:\n      file: e/e.yml\n      service: e\n",
 		"proj/a.env":       "A=1\n",
 		"proj/b/b.yml":     "include:\n  - ../c/c.yml\n  - d/d.yml\nservices:\n  b:\n    build: .\n    env_file: [b.env]\n    volumes: [./vb:/vb]\n",
 		"proj/b/b.env":     "B=1\n",
@@ -567,11 +577,7 @@ func writeTransparencyFixture(t *testing.T, root string) {
 		"proj/pd/p.yml":    "services:\n  p:\n    build: .\n    env_file: [p.env]\n",
 		"proj/other/p.env": "P=1\n",
 		"proj/ap/ap.yml":   "services:\n  ap:\n    build: .\n",
-	}
-	for name, content := range files {
-		assert.NilError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o700))
-		assert.NilError(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
-	}
+	})
 }
 
 // modelPaths loads proj/a.yml with the working directory wd, and returns the
@@ -614,20 +620,15 @@ func absolutePaths(m map[string][]string, dir string) map[string][]string {
 	return m
 }
 
-// dirRecorder is a resource loader keeping the arguments Dir is called with
+// dirRecorder is a remoteLoader keeping the arguments Dir is called with
 type dirRecorder struct {
-	root string
+	remoteLoader
 	dirs *[]string
-}
-
-func (dirRecorder) Accept(p string) bool { return strings.HasPrefix(p, "rec:") }
-func (l dirRecorder) Load(_ context.Context, p string) (string, error) {
-	return filepath.Join(l.root, strings.TrimPrefix(p, "rec:"), "compose.yaml"), nil
 }
 
 func (l dirRecorder) Dir(p string) string {
 	*l.dirs = append(*l.dirs, p)
-	return ""
+	return l.remoteLoader.Dir(p)
 }
 
 // Dir is given the reference the loader was given to load, as ResourceLoader
@@ -638,8 +639,8 @@ func TestIncludeAsksDirForTheReference(t *testing.T) {
 	createFile(t, root, "services:\n  b:\n    image: x\n", "module/compose.yaml")
 
 	var dirs []string
-	_, err := includeProject(t, "include:\n  - rec:module\n", nil,
-		func(o *Options) { o.ResourceLoaders = []ResourceLoader{dirRecorder{root, &dirs}} })
+	_, err := includeProject(t, "include:\n  - remote:module\n", nil,
+		func(o *Options) { o.ResourceLoaders = []ResourceLoader{dirRecorder{remoteLoader{root}, &dirs}} })
 	assert.NilError(t, err)
-	assert.DeepEqual(t, dirs, []string{"rec:module"})
+	assert.DeepEqual(t, dirs, []string{"remote:module"})
 }
