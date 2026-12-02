@@ -179,8 +179,9 @@ services:
 }
 
 // TestListenerReportsFilesAtAnyDepth checks that a file event is emitted for
-// every file referenced through include or extends.file, at any depth, while
-// include/extends events stay limited to the config files passed to the loader.
+// every file referenced through include or extends.file and for the env files
+// of an include, at any depth, while include/extends events stay limited to
+// the config files passed to the loader.
 func TestListenerReportsFilesAtAnyDepth(t *testing.T) {
 	dir := t.TempDir()
 	remoteRoot := t.TempDir()
@@ -190,6 +191,7 @@ name: file-events
 include:
   - path: child/compose.yaml
   - path: [override/a.yaml, override/b.yaml]
+    env_file: override.env
 services:
   app:
     extends:
@@ -240,6 +242,9 @@ services:
   grand:
     image: busybox
 `,
+		"override.env":     "OVERRIDE=1\n",
+		"child/.env":       "CHILD=1\n",
+		"child/grand/.env": "GRAND=1\n",
 	}
 	for name, content := range files {
 		assert.NilError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
@@ -293,8 +298,12 @@ services:
 	}
 	// the files of the remote include are reported with the path of their
 	// local copy, the same-file extends of child is not reported, and
-	// child/base.yaml is reported once although child extends child-base
+	// child/base.yaml is reported once although child extends child-base.
+	// The env files of the include entries are reported, declared or implicit.
 	expected := []string{
+		"env_file " + filepath.Join(dir, "override.env"),
+		"env_file " + filepath.Join(dir, "child", ".env"),
+		"env_file " + filepath.Join(dir, "child", "grand", ".env"),
 		"include " + filepath.Join(dir, "child", "compose.yaml"),
 		"include " + filepath.Join(dir, "override", "a.yaml"),
 		"include " + filepath.Join(dir, "override", "b.yaml"),
