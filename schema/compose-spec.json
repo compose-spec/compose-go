@@ -2546,6 +2546,76 @@
                     "type": "string"
                   },
                   "description": "Platforms to build for, e.g., 'linux/amd64', 'linux/arm64', or 'windows/amd64'."
+                },
+                "policy": {
+                  "type": "array",
+                  "description": "Policies the image builder evaluates on the inputs of the build. The build fails if a policy denies it.",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Path to a policy file, relative to the build context."
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "filename": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Path to a policy file, relative to the build context."
+                          },
+                          "reset": {
+                            "type": [
+                              "boolean",
+                              "string"
+                            ],
+                            "description": "Discard the declared policies of the previous entries and the policies the image builder discovers from the build inputs. The built-in policies of the image builder are not affected."
+                          },
+                          "disabled": {
+                            "type": [
+                              "boolean",
+                              "string"
+                            ],
+                            "description": "Disable policy evaluation for the build: declared, discovered and built-in policies are all discarded."
+                          },
+                          "log_level": {
+                            "type": "string",
+                            "description": "Verbosity of the messages reported while the policy is evaluated."
+                          },
+                          "strict": {
+                            "type": [
+                              "boolean",
+                              "string"
+                            ],
+                            "default": true,
+                            "description": "Fail the build when the image builder is not able to enforce the policy."
+                          }
+                        },
+                        "anyOf": [
+                          {
+                            "required": [
+                              "filename"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "reset"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "disabled"
+                            ]
+                          }
+                        ],
+                        "additionalProperties": false,
+                        "patternProperties": {
+                          "^x-": {}
+                        }
+                      }
+                    ]
+                  }
                 }
               },
               "additionalProperties": false,

@@ -1892,6 +1892,24 @@ func deriveDeepCopy_40(dst, src *BuildConfig) {
 		copy(dst.Platforms, src.Platforms)
 	}
 	dst.Privileged = src.Privileged
+	if src.Policy == nil {
+		dst.Policy = nil
+	} else {
+		if dst.Policy != nil {
+			if len(src.Policy) > len(dst.Policy) {
+				if cap(dst.Policy) >= len(src.Policy) {
+					dst.Policy = (dst.Policy)[:len(src.Policy)]
+				} else {
+					dst.Policy = make([]BuildPolicy, len(src.Policy))
+				}
+			} else if len(src.Policy) < len(dst.Policy) {
+				dst.Policy = (dst.Policy)[:len(src.Policy)]
+			}
+		} else {
+			dst.Policy = make([]BuildPolicy, len(src.Policy))
+		}
+		deriveDeepCopy_59(dst.Policy, src.Policy)
+	}
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
 		src.Extensions.DeepCopy(dst.Extensions)
@@ -1905,7 +1923,7 @@ func deriveDeepCopy_41(dst, src map[string]ServiceDependency) {
 	for src_key, src_value := range src {
 		func() {
 			field := new(ServiceDependency)
-			deriveDeepCopy_59(field, &src_value)
+			deriveDeepCopy_60(field, &src_value)
 			dst[src_key] = *field
 		}()
 	}
@@ -1975,7 +1993,7 @@ func deriveDeepCopy_43(dst, src []ServicePortConfig) {
 	for src_i, src_value := range src {
 		func() {
 			field := new(ServicePortConfig)
-			deriveDeepCopy_60(field, &src_value)
+			deriveDeepCopy_61(field, &src_value)
 			dst[src_i] = *field
 		}()
 	}
@@ -2005,7 +2023,7 @@ func deriveDeepCopy_44(dst, src *TriggerConfig) {
 		} else {
 			dst.Schedule = make([]ScheduleConfig, len(src.Schedule))
 		}
-		deriveDeepCopy_61(dst.Schedule, src.Schedule)
+		deriveDeepCopy_62(dst.Schedule, src.Schedule)
 	}
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
@@ -2034,7 +2052,7 @@ func deriveDeepCopy_45(dst, src *IPAMConfig) {
 		} else {
 			dst.Config = make([]*IPAMPool, len(src.Config))
 		}
-		deriveDeepCopy_62(dst.Config, src.Config)
+		deriveDeepCopy_63(dst.Config, src.Config)
 	}
 	if src.Options != nil {
 		dst.Options = make(map[string]string, len(src.Options))
@@ -2089,7 +2107,7 @@ func deriveDeepCopy_46(dst, src *Resource) {
 		} else {
 			dst.GenericResources = make([]GenericResource, len(src.GenericResources))
 		}
-		deriveDeepCopy_63(dst.GenericResources, src.GenericResources)
+		deriveDeepCopy_64(dst.GenericResources, src.GenericResources)
 	}
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
@@ -2104,7 +2122,7 @@ func deriveDeepCopy_47(dst, src []PlacementPreferences) {
 	for src_i, src_value := range src {
 		func() {
 			field := new(PlacementPreferences)
-			deriveDeepCopy_64(field, &src_value)
+			deriveDeepCopy_65(field, &src_value)
 			dst[src_i] = *field
 		}()
 	}
@@ -2170,7 +2188,7 @@ func deriveDeepCopy_49(dst, src []WeightDevice) {
 	for src_i, src_value := range src {
 		func() {
 			field := new(WeightDevice)
-			deriveDeepCopy_65(field, &src_value)
+			deriveDeepCopy_66(field, &src_value)
 			dst[src_i] = *field
 		}()
 	}
@@ -2181,7 +2199,7 @@ func deriveDeepCopy_50(dst, src []ThrottleDevice) {
 	for src_i, src_value := range src {
 		func() {
 			field := new(ThrottleDevice)
-			deriveDeepCopy_66(field, &src_value)
+			deriveDeepCopy_67(field, &src_value)
 			dst[src_i] = *field
 		}()
 	}
@@ -2388,25 +2406,25 @@ func deriveDeepCopy_58(dst, src *ServiceVolumeConfig) {
 		dst.Bind = nil
 	} else {
 		dst.Bind = new(ServiceVolumeBind)
-		deriveDeepCopy_67(dst.Bind, src.Bind)
+		deriveDeepCopy_68(dst.Bind, src.Bind)
 	}
 	if src.Volume == nil {
 		dst.Volume = nil
 	} else {
 		dst.Volume = new(ServiceVolumeVolume)
-		deriveDeepCopy_68(dst.Volume, src.Volume)
+		deriveDeepCopy_69(dst.Volume, src.Volume)
 	}
 	if src.Tmpfs == nil {
 		dst.Tmpfs = nil
 	} else {
 		dst.Tmpfs = new(ServiceVolumeTmpfs)
-		deriveDeepCopy_69(dst.Tmpfs, src.Tmpfs)
+		deriveDeepCopy_70(dst.Tmpfs, src.Tmpfs)
 	}
 	if src.Image == nil {
 		dst.Image = nil
 	} else {
 		dst.Image = new(ServiceVolumeImage)
-		deriveDeepCopy_70(dst.Image, src.Image)
+		deriveDeepCopy_71(dst.Image, src.Image)
 	}
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
@@ -2417,7 +2435,18 @@ func deriveDeepCopy_58(dst, src *ServiceVolumeConfig) {
 }
 
 // deriveDeepCopy_59 recursively copies the contents of src into dst.
-func deriveDeepCopy_59(dst, src *ServiceDependency) {
+func deriveDeepCopy_59(dst, src []BuildPolicy) {
+	for src_i, src_value := range src {
+		func() {
+			field := new(BuildPolicy)
+			deriveDeepCopy_72(field, &src_value)
+			dst[src_i] = *field
+		}()
+	}
+}
+
+// deriveDeepCopy_60 recursively copies the contents of src into dst.
+func deriveDeepCopy_60(dst, src *ServiceDependency) {
 	dst.Condition = src.Condition
 	dst.Restart = src.Restart
 	if src.Extensions != nil {
@@ -2429,8 +2458,8 @@ func deriveDeepCopy_59(dst, src *ServiceDependency) {
 	dst.Required = src.Required
 }
 
-// deriveDeepCopy_60 recursively copies the contents of src into dst.
-func deriveDeepCopy_60(dst, src *ServicePortConfig) {
+// deriveDeepCopy_61 recursively copies the contents of src into dst.
+func deriveDeepCopy_61(dst, src *ServicePortConfig) {
 	dst.Name = src.Name
 	dst.Mode = src.Mode
 	dst.HostIP = src.HostIP
@@ -2446,42 +2475,42 @@ func deriveDeepCopy_60(dst, src *ServicePortConfig) {
 	}
 }
 
-// deriveDeepCopy_61 recursively copies the contents of src into dst.
-func deriveDeepCopy_61(dst, src []ScheduleConfig) {
+// deriveDeepCopy_62 recursively copies the contents of src into dst.
+func deriveDeepCopy_62(dst, src []ScheduleConfig) {
 	for src_i, src_value := range src {
 		func() {
 			field := new(ScheduleConfig)
-			deriveDeepCopy_71(field, &src_value)
-			dst[src_i] = *field
-		}()
-	}
-}
-
-// deriveDeepCopy_62 recursively copies the contents of src into dst.
-func deriveDeepCopy_62(dst, src []*IPAMPool) {
-	for src_i, src_value := range src {
-		if src_value == nil {
-			dst[src_i] = nil
-		} else {
-			dst[src_i] = new(IPAMPool)
-			deriveDeepCopy_72(dst[src_i], src_value)
-		}
-	}
-}
-
-// deriveDeepCopy_63 recursively copies the contents of src into dst.
-func deriveDeepCopy_63(dst, src []GenericResource) {
-	for src_i, src_value := range src {
-		func() {
-			field := new(GenericResource)
 			deriveDeepCopy_73(field, &src_value)
 			dst[src_i] = *field
 		}()
 	}
 }
 
+// deriveDeepCopy_63 recursively copies the contents of src into dst.
+func deriveDeepCopy_63(dst, src []*IPAMPool) {
+	for src_i, src_value := range src {
+		if src_value == nil {
+			dst[src_i] = nil
+		} else {
+			dst[src_i] = new(IPAMPool)
+			deriveDeepCopy_74(dst[src_i], src_value)
+		}
+	}
+}
+
 // deriveDeepCopy_64 recursively copies the contents of src into dst.
-func deriveDeepCopy_64(dst, src *PlacementPreferences) {
+func deriveDeepCopy_64(dst, src []GenericResource) {
+	for src_i, src_value := range src {
+		func() {
+			field := new(GenericResource)
+			deriveDeepCopy_75(field, &src_value)
+			dst[src_i] = *field
+		}()
+	}
+}
+
+// deriveDeepCopy_65 recursively copies the contents of src into dst.
+func deriveDeepCopy_65(dst, src *PlacementPreferences) {
 	dst.Spread = src.Spread
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
@@ -2491,8 +2520,8 @@ func deriveDeepCopy_64(dst, src *PlacementPreferences) {
 	}
 }
 
-// deriveDeepCopy_65 recursively copies the contents of src into dst.
-func deriveDeepCopy_65(dst, src *WeightDevice) {
+// deriveDeepCopy_66 recursively copies the contents of src into dst.
+func deriveDeepCopy_66(dst, src *WeightDevice) {
 	dst.Path = src.Path
 	dst.Weight = src.Weight
 	if src.Extensions != nil {
@@ -2503,8 +2532,8 @@ func deriveDeepCopy_65(dst, src *WeightDevice) {
 	}
 }
 
-// deriveDeepCopy_66 recursively copies the contents of src into dst.
-func deriveDeepCopy_66(dst, src *ThrottleDevice) {
+// deriveDeepCopy_67 recursively copies the contents of src into dst.
+func deriveDeepCopy_67(dst, src *ThrottleDevice) {
 	dst.Path = src.Path
 	dst.Rate = src.Rate
 	if src.Extensions != nil {
@@ -2515,8 +2544,8 @@ func deriveDeepCopy_66(dst, src *ThrottleDevice) {
 	}
 }
 
-// deriveDeepCopy_67 recursively copies the contents of src into dst.
-func deriveDeepCopy_67(dst, src *ServiceVolumeBind) {
+// deriveDeepCopy_68 recursively copies the contents of src into dst.
+func deriveDeepCopy_68(dst, src *ServiceVolumeBind) {
 	dst.SELinux = src.SELinux
 	dst.Propagation = src.Propagation
 	dst.CreateHostPath = src.CreateHostPath
@@ -2529,8 +2558,8 @@ func deriveDeepCopy_67(dst, src *ServiceVolumeBind) {
 	}
 }
 
-// deriveDeepCopy_68 recursively copies the contents of src into dst.
-func deriveDeepCopy_68(dst, src *ServiceVolumeVolume) {
+// deriveDeepCopy_69 recursively copies the contents of src into dst.
+func deriveDeepCopy_69(dst, src *ServiceVolumeVolume) {
 	if src.Labels != nil {
 		dst.Labels = make(map[string]string, len(src.Labels))
 		deriveDeepCopy_6(dst.Labels, src.Labels)
@@ -2547,8 +2576,8 @@ func deriveDeepCopy_68(dst, src *ServiceVolumeVolume) {
 	}
 }
 
-// deriveDeepCopy_69 recursively copies the contents of src into dst.
-func deriveDeepCopy_69(dst, src *ServiceVolumeTmpfs) {
+// deriveDeepCopy_70 recursively copies the contents of src into dst.
+func deriveDeepCopy_70(dst, src *ServiceVolumeTmpfs) {
 	dst.Size = src.Size
 	dst.Mode = src.Mode
 	if src.Extensions != nil {
@@ -2559,8 +2588,8 @@ func deriveDeepCopy_69(dst, src *ServiceVolumeTmpfs) {
 	}
 }
 
-// deriveDeepCopy_70 recursively copies the contents of src into dst.
-func deriveDeepCopy_70(dst, src *ServiceVolumeImage) {
+// deriveDeepCopy_71 recursively copies the contents of src into dst.
+func deriveDeepCopy_71(dst, src *ServiceVolumeImage) {
 	dst.SubPath = src.SubPath
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
@@ -2570,8 +2599,23 @@ func deriveDeepCopy_70(dst, src *ServiceVolumeImage) {
 	}
 }
 
-// deriveDeepCopy_71 recursively copies the contents of src into dst.
-func deriveDeepCopy_71(dst, src *ScheduleConfig) {
+// deriveDeepCopy_72 recursively copies the contents of src into dst.
+func deriveDeepCopy_72(dst, src *BuildPolicy) {
+	dst.Filename = src.Filename
+	dst.Reset = src.Reset
+	dst.Disabled = src.Disabled
+	dst.Strict = src.Strict
+	dst.LogLevel = src.LogLevel
+	if src.Extensions != nil {
+		dst.Extensions = make(map[string]any, len(src.Extensions))
+		src.Extensions.DeepCopy(dst.Extensions)
+	} else {
+		dst.Extensions = nil
+	}
+}
+
+// deriveDeepCopy_73 recursively copies the contents of src into dst.
+func deriveDeepCopy_73(dst, src *ScheduleConfig) {
 	dst.Cron = src.Cron
 	dst.Timezone = src.Timezone
 	dst.Concurrency = src.Concurrency
@@ -2584,8 +2628,8 @@ func deriveDeepCopy_71(dst, src *ScheduleConfig) {
 	}
 }
 
-// deriveDeepCopy_72 recursively copies the contents of src into dst.
-func deriveDeepCopy_72(dst, src *IPAMPool) {
+// deriveDeepCopy_74 recursively copies the contents of src into dst.
+func deriveDeepCopy_74(dst, src *IPAMPool) {
 	dst.Subnet = src.Subnet
 	dst.Gateway = src.Gateway
 	dst.IPRange = src.IPRange
@@ -2603,13 +2647,13 @@ func deriveDeepCopy_72(dst, src *IPAMPool) {
 	}
 }
 
-// deriveDeepCopy_73 recursively copies the contents of src into dst.
-func deriveDeepCopy_73(dst, src *GenericResource) {
+// deriveDeepCopy_75 recursively copies the contents of src into dst.
+func deriveDeepCopy_75(dst, src *GenericResource) {
 	if src.DiscreteResourceSpec == nil {
 		dst.DiscreteResourceSpec = nil
 	} else {
 		dst.DiscreteResourceSpec = new(DiscreteGenericResource)
-		deriveDeepCopy_74(dst.DiscreteResourceSpec, src.DiscreteResourceSpec)
+		deriveDeepCopy_76(dst.DiscreteResourceSpec, src.DiscreteResourceSpec)
 	}
 	if src.Extensions != nil {
 		dst.Extensions = make(map[string]any, len(src.Extensions))
@@ -2619,8 +2663,8 @@ func deriveDeepCopy_73(dst, src *GenericResource) {
 	}
 }
 
-// deriveDeepCopy_74 recursively copies the contents of src into dst.
-func deriveDeepCopy_74(dst, src *DiscreteGenericResource) {
+// deriveDeepCopy_76 recursively copies the contents of src into dst.
+func deriveDeepCopy_76(dst, src *DiscreteGenericResource) {
 	dst.Kind = src.Kind
 	dst.Value = src.Value
 	if src.Extensions != nil {
