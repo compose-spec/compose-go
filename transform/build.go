@@ -35,6 +35,27 @@ func transformBuild(data any, p tree.Path, ignoreParseError bool) (any, error) {
 	}
 }
 
+// transformBuildPolicy turns a policy file path into the mapping it stands
+// for, and sets `strict`, which defaults to true, on every entry which doesn't:
+// a consumer never reads an unset `strict` as false, which would skip a
+// security control.
+func transformBuildPolicy(data any, p tree.Path, _ bool) (any, error) {
+	switch v := data.(type) {
+	case string:
+		return map[string]any{
+			"filename": v,
+			"strict":   true,
+		}, nil
+	case map[string]any:
+		if _, ok := v["strict"]; !ok {
+			v["strict"] = true
+		}
+		return v, nil
+	default:
+		return data, fmt.Errorf("%s: invalid type %T for a build policy", p, v)
+	}
+}
+
 func defaultBuildContext(data any, _ tree.Path, _ bool) (any, error) {
 	switch v := data.(type) {
 	case map[string]any:

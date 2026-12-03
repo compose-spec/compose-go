@@ -88,6 +88,68 @@ services:
 `)
 }
 
+// build.policy is a sequence whose order is significant: the overriding
+// entries are appended, and an entry identical to a previous one is kept, as
+// its position relative to the `reset` entries decides which policies apply.
+// https://github.com/compose-spec/compose-spec/blob/main/build.md#policy
+func Test_mergeYamlBuildPolicy(t *testing.T) {
+	// The override declares a.rego again after the reset of the base: a.rego
+	// applies. Dropping it as a duplicate would leave no policy at all.
+	t.Run("a policy declared again after a reset", func(t *testing.T) {
+		assertMergeYaml(t, `
+services:
+  test:
+    build:
+      policy:
+        - a.rego
+        - reset: true
+`, `
+services:
+  test:
+    build:
+      policy:
+        - a.rego
+`, `
+services:
+  test:
+    build:
+      policy:
+        - a.rego
+        - reset: true
+        - a.rego
+`)
+	})
+
+	// The reset of the override discards b.rego: only c.rego applies.
+	// Dropping it as a duplicate would apply b.rego too.
+	t.Run("a reset repeated by the override", func(t *testing.T) {
+		assertMergeYaml(t, `
+services:
+  test:
+    build:
+      policy:
+        - reset: true
+        - b.rego
+`, `
+services:
+  test:
+    build:
+      policy:
+        - reset: true
+        - c.rego
+`, `
+services:
+  test:
+    build:
+      policy:
+        - reset: true
+        - b.rego
+        - reset: true
+        - c.rego
+`)
+	})
+}
+
 func Test_mergeYamlArgsMapping(t *testing.T) {
 	assertMergeYaml(t, `
 services:

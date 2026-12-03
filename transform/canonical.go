@@ -50,6 +50,7 @@ func init() {
 		transformers[prefix+".*.build.provenance"] = transformStringOrX
 		transformers[prefix+".*.build.sbom"] = transformStringOrX
 		transformers[prefix+".*.build.additional_contexts"] = transformKeyValue
+		transformers[prefix+".*.build.policy.*"] = transformBuildPolicy
 		transformers[prefix+".*.depends_on"] = transformDependsOn
 		transformers[prefix+".*.extends"] = transformExtends
 		transformers[prefix+".*.ports"] = transformPorts
