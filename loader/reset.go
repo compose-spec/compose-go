@@ -222,7 +222,16 @@ func (p *ResetProcessor) resolveContainer(node *yaml.Node, path tree.Path) (*yam
 			if idx%2 == 0 {
 				key = v.Value
 				if line, seen := keys[key]; seen {
-					return nil, fmt.Errorf("line %d: mapping key %#v already defined at line %d", v.Line, key, line)
+					return nil, &yaml.LoadErrors{
+						Errors: []*yaml.LoadError{
+							yaml.NewLoadError(
+								yaml.ConstructorStage,
+								fmt.Sprintf("mapping key %#v already defined at line %d", key, line),
+								yaml.Mark{Line: v.Line, Column: v.Column},
+								nil,
+							),
+						},
+					}
 				}
 				keys[key] = v.Line
 			} else {

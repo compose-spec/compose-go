@@ -17,9 +17,11 @@
 package loader
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/types"
+	"go.yaml.in/yaml/v4"
 	"gotest.tools/v3/assert"
 )
 
@@ -119,6 +121,9 @@ func Test_LoadWithResetOnKeysNormalizedToSequence(t *testing.T) {
 	assert.DeepEqual(t, p.Services["foo"].Labels, types.Labels{"com.example.extra": "bar"})
 }
 
+// Test_DuplicateReset verifies that duplicate mapping keys are reported with a
+// single line prefix pointing at the duplicate key rather than a double line
+// prefix from the document root.
 func Test_DuplicateReset(t *testing.T) {
 	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{
@@ -136,5 +141,10 @@ func Test_DuplicateReset(t *testing.T) {
 	}, func(options *Options) {
 		options.SkipNormalization = true
 	})
-	assert.ErrorContains(t, err, "line 6: mapping key \"command\" already defined at line 5")
+	assert.Error(t, err, `failed to parse duplicate.yml: yaml: construct errors: line 6: mapping key "command" already defined at line 5`)
+	var loadErr *yaml.LoadError
+	assert.Assert(t, errors.As(err, &loadErr))
+	assert.Equal(t, loadErr.Stage, yaml.ConstructorStage)
+	assert.Equal(t, loadErr.Mark.Line, 6)
+	assert.Equal(t, loadErr.Mark.Column, 6)
 }
