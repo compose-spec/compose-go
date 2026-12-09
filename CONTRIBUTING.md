@@ -6,6 +6,43 @@ by one or more maintainers and merged when acceptable.
 The goal of the Compose Go library is to facilitate parsing and loading Compose
 files.
 
+## AI-assisted contributions
+
+compose-go follows the shared [Moby/Docker AI usage policy](https://github.com/moby/.github/blob/main/AI_POLICY.md),
+synced into [AI_POLICY.md](AI_POLICY.md) by an automated workflow. That file is
+a floor, not a ceiling - this section is where compose-go tightens it.
+
+**Required for all AI-assisted PRs**:
+- **Disclose** the AI tool used (GitHub Copilot, Claude Code, ChatGPT, Cursor, etc.)
+- **Link to an approved issue** - only submit PRs for issues labeled `status/approved`;
+  drive-by PRs that don't reference one will be closed
+- **Test thoroughly** - run `make test` and `make lint`, and show the
+  problem is real: a compose file that reproduces it, or a test that fails
+  without your change
+- **Follow existing patterns** - read [AGENTS.md](AGENTS.md) and [TESTING.md](TESTING.md),
+  and match nearby code
+- **Understand your code** - you must be able to explain every line
+- **Remove `AI_AGENT_DISCLOSURE.md` before opening the PR** - some agents create
+  this file as a checkpoint marking work that hasn't been independently reviewed
+  yet; review the change yourself, then delete it. An automated check blocks
+  merge while it's present
+- **Stick around** - a merge isn't the finish line; follow up on review comments
+  and fix regressions afterwards
+
+**PRs that don't follow these rules will be closed.** Contributors who repeatedly
+ignore this policy may be banned from the repository.
+
+If you're still learning, we encourage writing the code yourself rather than
+relying on AI - you'll get better feedback that way. See
+[AI_POLICY.md](AI_POLICY.md) for the full shared policy, including why this
+isn't an anti-AI stance.
+
+## No contribution farming
+
+Contribution farming is forbidden - see [No contribution farming](AI_POLICY.md#no-contribution-farming)
+in AI_POLICY.md for what that covers and why. This applies regardless of
+whether AI was involved.
+
 ## Commit Messages
 
 Commit messages should follow best practices and explain the context of the
