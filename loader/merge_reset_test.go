@@ -119,6 +119,8 @@ func Test_LoadWithResetOnKeysNormalizedToSequence(t *testing.T) {
 	assert.DeepEqual(t, p.Services["foo"].Labels, types.Labels{"com.example.extra": "bar"})
 }
 
+// A key defined twice in a mapping is reported once, at the position of the
+// second definition: not prefixed with the position of the document root.
 func Test_DuplicateReset(t *testing.T) {
 	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{
@@ -136,5 +138,5 @@ func Test_DuplicateReset(t *testing.T) {
 	}, func(options *Options) {
 		options.SkipNormalization = true
 	})
-	assert.ErrorContains(t, err, "line 6: mapping key \"command\" already defined at line 5")
+	assert.ErrorContains(t, err, `construct errors: line 6: mapping key "command" already defined at line 5`)
 }

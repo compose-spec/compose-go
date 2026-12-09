@@ -121,7 +121,7 @@ func (p *ResetProcessor) resolveReset(node *yaml.Node, path tree.Path) (*yaml.No
 	// If the node is an alias, process the alias target via the cache so each anchor is
 	// processed at most once.
 	if node.Kind == yaml.AliasNode {
-		if err := p.checkForCycle(node.Alias, path); err != nil {
+		if err := p.checkForCycle(node, path); err != nil {
 			return nil, err
 		}
 		// An anchor holding itself through a merge key, or a key whose name
@@ -131,7 +131,7 @@ func (p *ResetProcessor) resolveReset(node *yaml.Node, path tree.Path) (*yaml.No
 		// resolved is a cycle.
 		if enclosing, ok := p.resolving[node.Alias]; ok {
 			if p.enclosingAliases[node] {
-				return nil, fmt.Errorf("cycle detected: node at path %s references node at path %s",
+				return nil, nodeError(node, "cycle detected: node at path %s references node at path %s",
 					path.String(), enclosing.String())
 			}
 			p.enclosingAliases[node] = true
@@ -222,7 +222,7 @@ func (p *ResetProcessor) resolveContainer(node *yaml.Node, path tree.Path) (*yam
 			if idx%2 == 0 {
 				key = v.Value
 				if line, seen := keys[key]; seen {
-					return nil, fmt.Errorf("line %d: mapping key %#v already defined at line %d", v.Line, key, line)
+					return nil, nodeError(v, "mapping key %#v already defined at line %d", key, line)
 				}
 				keys[key] = v.Line
 			} else {
@@ -248,6 +248,17 @@ func (p *ResetProcessor) resolveContainer(node *yaml.Node, path tree.Path) (*yam
 		node.Content = nodes
 	}
 	return node, nil
+}
+
+// nodeError reports an error at the position of node. The YAML library prefixes
+// any other error returned by UnmarshalYAML with the position of the document
+// root, and only recognizes *yaml.LoadErrors by its concrete type: the result
+// must be returned as is, never wrapped.
+func nodeError(node *yaml.Node, format string, args ...any) error {
+	return &yaml.LoadErrors{Errors: []*yaml.LoadError{
+		yaml.NewLoadError(yaml.ConstructorStage, fmt.Sprintf(format, args...),
+			yaml.Mark{Line: node.Line, Column: node.Column}, nil),
+	}}
 }
 
 // subPath strips base from full to produce a relative path for cache storage.
@@ -370,8 +381,9 @@ func (p *ResetProcessor) removeResetKeys(seq []any, path tree.Path) []any {
 	return filtered
 }
 
-func (p *ResetProcessor) checkForCycle(node *yaml.Node, path tree.Path) error {
-	paths := p.visitedNodes[node]
+func (p *ResetProcessor) checkForCycle(alias *yaml.Node, path tree.Path) error {
+	target := alias.Alias
+	paths := p.visitedNodes[target]
 
 	for _, prevPath := range paths {
 		// If we're visiting the exact same path, it's not a cycle
@@ -394,12 +406,12 @@ func (p *ResetProcessor) checkForCycle(node *yaml.Node, path tree.Path) error {
 		if (strings.HasPrefix(pathStr, prevStr+".") ||
 			strings.HasPrefix(prevStr, pathStr+".")) &&
 			!areInDifferentServices(path, prevPath) {
-			return fmt.Errorf("cycle detected: node at path %s references node at path %s",
+			return nodeError(alias, "cycle detected: node at path %s references node at path %s",
 				path.String(), prevPath.String())
 		}
 	}
 
-	p.visitedNodes[node] = append(paths, path)
+	p.visitedNodes[target] = append(paths, path)
 	return nil
 }
 

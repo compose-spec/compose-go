@@ -167,7 +167,7 @@ x-healthcheck: &healthcheck
     <<: *healthcheck
 `,
 			expectError: true,
-			errorMsg:    "cycle detected: node at path x-healthcheck.egress-service.egress-service references node at path x-healthcheck.egress-service",
+			errorMsg:    "construct errors: line 5: cycle detected: node at path x-healthcheck.egress-service.egress-service references node at path x-healthcheck.egress-service",
 		},
 	}
 
@@ -546,7 +546,8 @@ func TestResetOnWholeDocument(t *testing.T) {
 
 // An anchor holding a merge of itself is a cycle, and is reported as one at
 // once. It used to be followed until the node visit limit, with ever longer
-// paths: a file of a few bytes took about a minute to be rejected.
+// paths: a file of a few bytes took about a minute to be rejected. The error
+// points at the alias closing the cycle, on the last line of each document.
 func TestResetCycleThroughMergeKey(t *testing.T) {
 	for name, config := range map[string]string{
 		"merge of the anchor itself":   "x: &a\n  <<: *a\n",
@@ -557,7 +558,7 @@ func TestResetCycleThroughMergeKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
 			_, err := loadResetYAML(t.Context(), config)
-			assert.ErrorContains(t, err, "cycle detected")
+			assert.ErrorContains(t, err, fmt.Sprintf("construct errors: line %d: cycle detected", strings.Count(config, "\n")))
 			assert.Assert(t, time.Since(start) < 5*time.Second, "took %s", time.Since(start))
 		})
 	}
