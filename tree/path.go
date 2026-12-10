@@ -52,21 +52,24 @@ func (p Path) Parts() []string {
 }
 
 func (p Path) Matches(pattern Path) bool {
-	patternParts := pattern.Parts()
-	parts := p.Parts()
-
-	if len(patternParts) != len(parts) {
-		return false
-	}
-	for index, part := range parts {
-		switch patternParts[index] {
-		case PathMatchAll, part:
-			continue
-		default:
+	// Walk both paths one part at a time instead of splitting them: Matches is
+	// called for every node of a model against every pattern of a table, and
+	// splitting allocates.
+	path, rest := string(p), string(pattern)
+	for {
+		part, nextPath, morePath := strings.Cut(path, pathSeparator)
+		patternPart, nextPattern, morePattern := strings.Cut(rest, pathSeparator)
+		if morePath != morePattern {
 			return false
 		}
+		if patternPart != PathMatchAll && patternPart != part {
+			return false
+		}
+		if !morePath {
+			return true
+		}
+		path, rest = nextPath, nextPattern
 	}
-	return true
 }
 
 func (p Path) Last() string {
