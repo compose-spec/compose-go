@@ -147,8 +147,9 @@ type includer struct {
 
 // apply loads the files of one include entry, and imports their resources
 func (i *includer) apply(r *types.IncludeConfig) error {
-	for _, listener := range i.options.Listeners {
-		listener("include", map[string]any{
+	listening := len(i.options.Listeners) > 0
+	if listening {
+		i.options.ProcessEvent("include", map[string]any{
 			"path":       r.Path,
 			"workingdir": i.workingDir,
 		})
@@ -158,11 +159,27 @@ func (i *includer) apply(r *types.IncludeConfig) error {
 	if err != nil {
 		return err
 	}
+	if listening {
+		for _, p := range r.Path {
+			i.options.ProcessEvent(EventFile, map[string]any{
+				"path":   p,
+				"source": "include",
+			})
+		}
+	}
 
 	loadOptions := i.loadOptions(r)
 
 	if err := i.resolveEnvFiles(r); err != nil {
 		return err
+	}
+	if listening {
+		for _, f := range r.EnvFile {
+			i.options.ProcessEvent(EventFile, map[string]any{
+				"path":   f,
+				"source": "env_file",
+			})
+		}
 	}
 
 	envFromFile, err := dotenv.GetEnvFromFile(i.environment, r.EnvFile)
@@ -292,7 +309,7 @@ func (i *includer) loadOptions(r *types.IncludeConfig) *Options {
 	loadOptions.SkipConsistencyCheck = true
 	// include and extends events are only reported for declarations in the
 	// config files passed to the loader, not for those in included files
-	loadOptions.Listeners = nil
+	loadOptions.nested = true
 	loadOptions.ResourceLoaders = append(loadOptions.RemoteResourceLoaders(), newLocalResourceLoader(r.ProjectDirectory))
 	return loadOptions
 }
