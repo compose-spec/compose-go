@@ -341,3 +341,45 @@ func TestValidateJobExtends(t *testing.T) {
 		})
 	}
 }
+
+// profiles and extends are attributes of the workload specification: a service
+// and a job have them, a pre_start init container, which only has the container
+// specification, does not.
+func TestProfilesAndExtendsAreWorkloadAttributes(t *testing.T) {
+	for _, attribute := range []struct {
+		name  string
+		value any
+	}{
+		{name: "profiles", value: []any{"debug"}},
+		{name: "extends", value: "base"},
+	} {
+		t.Run(attribute.name, func(t *testing.T) {
+			for name, project := range map[string]map[string]any{
+				"service": {"services": map[string]any{"a": map[string]any{
+					"image":        "busybox",
+					attribute.name: attribute.value,
+				}}},
+				"job": {"jobs": map[string]any{"a": map[string]any{
+					"image":        "busybox",
+					"triggers":     map[string]any{"manual": true},
+					attribute.name: attribute.value,
+				}}},
+			} {
+				t.Run(name, func(t *testing.T) {
+					assert.NilError(t, Validate(project))
+				})
+			}
+
+			t.Run("pre_start", func(t *testing.T) {
+				err := Validate(map[string]any{"services": map[string]any{"a": map[string]any{
+					"image": "busybox",
+					"pre_start": []any{map[string]any{
+						"image":        "busybox",
+						attribute.name: attribute.value,
+					}},
+				}}})
+				assert.ErrorContains(t, err, attribute.name)
+			})
+		})
+	}
+}
