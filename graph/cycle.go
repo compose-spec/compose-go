@@ -38,8 +38,13 @@ func (g *graph[T]) checkCycle() error {
 	// iterate on vertices in a name-order to render a predicable error message
 	// this is required by tests and enforce command reproducibility by user, which otherwise could be confusing
 	names := utils.MapKeys(g.vertices)
+	// a service is explored once: cycles reachable from a service which is done have already been ruled out
+	state := make(map[string]visitState, len(g.vertices))
 	for _, name := range names {
-		err := searchCycle([]string{name}, g.vertices[name])
+		if state[name] == done {
+			continue
+		}
+		err := searchCycle([]string{name}, g.vertices[name], state)
 		if err != nil {
 			return err
 		}
@@ -47,17 +52,34 @@ func (g *graph[T]) checkCycle() error {
 	return nil
 }
 
-func searchCycle[T any](path []string, v *vertex[T]) error {
+// visitState tracks the progress of the cycle search on a service
+type visitState int
+
+const (
+	unvisited visitState = iota // not reached yet
+	onPath                      // being explored: it is the last element of the current path or one of its ancestors
+	done                        // fully explored, no cycle is reachable from it
+)
+
+// searchCycle explores v, which is the last element of path
+func searchCycle[T any](path []string, v *vertex[T], state map[string]visitState) error {
+	state[path[len(path)-1]] = onPath
 	names := utils.MapKeys(v.children)
 	for _, name := range names {
-		if i := slices.Index(path, name); i >= 0 {
+		switch state[name] {
+		case onPath:
+			i := slices.Index(path, name)
 			return fmt.Errorf("dependency cycle detected: %s -> %s", strings.Join(path[i:], " -> "), name)
+		case done:
+			continue
+		case unvisited:
 		}
 		ch := v.children[name]
-		err := searchCycle(append(path, name), ch)
+		err := searchCycle(append(path, name), ch, state)
 		if err != nil {
 			return err
 		}
 	}
+	state[path[len(path)-1]] = done
 	return nil
 }
