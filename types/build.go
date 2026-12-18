@@ -43,6 +43,20 @@ type BuildConfig struct {
 	Ulimits            map[string]*UlimitsConfig `yaml:"ulimits,omitempty" json:"ulimits,omitempty"`
 	Platforms          StringList                `yaml:"platforms,omitempty" json:"platforms,omitempty"`
 	Privileged         bool                      `yaml:"privileged,omitempty" json:"privileged,omitempty"`
+	Policy             []BuildPolicy             `yaml:"policy,omitempty" json:"policy,omitempty"`
+
+	Extensions Extensions `yaml:"#extensions,inline,omitempty" json:"-"`
+}
+
+// BuildPolicy is a policy the image builder evaluates on the inputs of the build
+type BuildPolicy struct {
+	Filename string `yaml:"filename,omitempty" json:"filename,omitempty"`
+	Reset    bool   `yaml:"reset,omitempty" json:"reset,omitempty"`
+	Disabled bool   `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+	// Strict defaults to true: the loader sets it on every entry which doesn't,
+	// and it is always marshaled so that `false` is not lost on a reload.
+	Strict   bool   `yaml:"strict" json:"strict"`
+	LogLevel string `yaml:"log_level,omitempty" json:"log_level,omitempty"`
 
 	Extensions Extensions `yaml:"#extensions,inline,omitempty" json:"-"`
 }

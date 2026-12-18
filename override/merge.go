@@ -52,6 +52,7 @@ func init() {
 		mergeSpecials[prefix+".*.build.additional_contexts"] = mergeKeyValueSequence
 		mergeSpecials[prefix+".*.build.extra_hosts"] = mergeToSequence
 		mergeSpecials[prefix+".*.build.labels"] = mergeKeyValueSequence
+		mergeSpecials[prefix+".*.build.policy"] = appendSequence
 		mergeSpecials[prefix+".*.command"] = override
 		mergeSpecials[prefix+".*.depends_on"] = mergeDependsOn
 		mergeSpecials[prefix+".*.dns"] = mergeToSequence
@@ -189,6 +190,13 @@ func mergeToSequence(config any, other any, _ tree.Path) (any, error) {
 	right := convertIntoSequence(config)
 	left := convertIntoSequence(other)
 	return appendWithoutDuplicates(right, left), nil
+}
+
+// appendSequence appends the override entries to the base sequence, keeping
+// duplicates: the order of build policies is significant, and a repeated
+// `reset` entry discards what was declared before it.
+func appendSequence(config any, other any, _ tree.Path) (any, error) {
+	return slices.Concat(convertIntoSequence(config), convertIntoSequence(other)), nil
 }
 
 // appendWithoutDuplicates appends override entries to the base sequence,
