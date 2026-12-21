@@ -33,11 +33,12 @@ import (
 	"gotest.tools/v3/assert"
 )
 
-// Hooks and jobs must resolve named volumes and reject conflicting mount targets
-// just like services. See https://github.com/compose-spec/compose-go/issues/982.
+// Hooks, jobs and services must resolve named volumes, keep one entry per
+// mount target (the last one wins) and reject conflicting volume/tmpfs mounts.
+// See https://github.com/compose-spec/compose-go/issues/982 and #983.
 func TestHookAndJobVolumeConsistency(t *testing.T) {
 	for _, container := range []struct{ name, yaml, indent, path, duplicateVolumeError string }{
-		{"pre-start hook", "services:\n  app:\n    image: alpine\n    pre_start:\n      - image: alpine\n", "        ", "services.app.pre_start[0].volumes", "target /data already mounted"},
+		{"pre-start hook", "services:\n  app:\n    image: alpine\n    pre_start:\n      - image: alpine\n", "        ", "services.app.pre_start[0].volumes", ""},
 		{"job", "jobs:\n  task:\n    image: alpine\n    triggers: {manual: true}\n", "    ", "jobs.task.volumes", ""},
 	} {
 		t.Run(container.name, func(t *testing.T) {

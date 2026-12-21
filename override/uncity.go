@@ -33,33 +33,47 @@ var unique = map[tree.Path]indexer{}
 func init() {
 	unique["networks.*.labels"] = keyValueIndexer
 	unique["networks.*.ipam.options"] = keyValueIndexer
-	// services and jobs share the container specification: same rules
+	// rules for the container specification, shared by services, jobs and pre_start hooks
+	containerRules := map[tree.Path]indexer{
+		"annotations":               keyValueIndexer,
+		"cap_add":                   keyValueIndexer,
+		"cap_drop":                  keyValueIndexer,
+		"configs":                   mountIndexer(""),
+		"devices":                   deviceMappingIndexer,
+		"dns":                       keyValueIndexer,
+		"dns_opt":                   keyValueIndexer,
+		"dns_search":                keyValueIndexer,
+		"environment":               keyValueIndexer,
+		"env_file":                  envFileIndexer,
+		"labels":                    keyValueIndexer,
+		"networks.*.aliases":        keyValueIndexer,
+		"networks.*.link_local_ips": keyValueIndexer,
+		"secrets":                   mountIndexer("/run/secrets"),
+		"sysctls":                   keyValueIndexer,
+		"tmpfs":                     keyValueIndexer,
+		"volumes":                   volumeIndexer,
+	}
+	// rules shared by services and jobs that pre_start hooks do not have
+	workloadRules := map[tree.Path]indexer{
+		"build.args":                keyValueIndexer,
+		"build.additional_contexts": keyValueIndexer,
+		"build.platform":            keyValueIndexer,
+		"build.tags":                keyValueIndexer,
+		"build.labels":              keyValueIndexer,
+		"expose":                    exposeIndexer,
+		"ports":                     portIndexer,
+		"profiles":                  keyValueIndexer,
+	}
 	for _, prefix := range []tree.Path{"services", "jobs"} {
-		unique[prefix+".*.annotations"] = keyValueIndexer
-		unique[prefix+".*.build.args"] = keyValueIndexer
-		unique[prefix+".*.build.additional_contexts"] = keyValueIndexer
-		unique[prefix+".*.build.platform"] = keyValueIndexer
-		unique[prefix+".*.build.tags"] = keyValueIndexer
-		unique[prefix+".*.build.labels"] = keyValueIndexer
-		unique[prefix+".*.cap_add"] = keyValueIndexer
-		unique[prefix+".*.cap_drop"] = keyValueIndexer
-		unique[prefix+".*.configs"] = mountIndexer("")
-		unique[prefix+".*.dns"] = keyValueIndexer
-		unique[prefix+".*.dns_opt"] = keyValueIndexer
-		unique[prefix+".*.dns_search"] = keyValueIndexer
-		unique[prefix+".*.environment"] = keyValueIndexer
-		unique[prefix+".*.env_file"] = envFileIndexer
-		unique[prefix+".*.expose"] = exposeIndexer
-		unique[prefix+".*.labels"] = keyValueIndexer
-		unique[prefix+".*.networks.*.aliases"] = keyValueIndexer
-		unique[prefix+".*.networks.*.link_local_ips"] = keyValueIndexer
-		unique[prefix+".*.ports"] = portIndexer
-		unique[prefix+".*.profiles"] = keyValueIndexer
-		unique[prefix+".*.secrets"] = mountIndexer("/run/secrets")
-		unique[prefix+".*.sysctls"] = keyValueIndexer
-		unique[prefix+".*.tmpfs"] = keyValueIndexer
-		unique[prefix+".*.volumes"] = volumeIndexer
-		unique[prefix+".*.devices"] = deviceMappingIndexer
+		for attr, indexer := range containerRules {
+			unique[prefix+".*."+attr] = indexer
+		}
+		for attr, indexer := range workloadRules {
+			unique[prefix+".*."+attr] = indexer
+		}
+	}
+	for attr, indexer := range containerRules {
+		unique[tree.Path("services.*.pre_start.*.")+attr] = indexer
 	}
 	// attributes only services have
 	unique["services.*.deploy.labels"] = keyValueIndexer
@@ -90,6 +104,18 @@ func enforceUnicity(value any, p tree.Path) (any, error) {
 		for pattern, indexer := range unique {
 			if p.Matches(pattern) {
 				return uniqueEntries(v, indexer, p)
+			}
+		}
+		// A list without a rule of its own can still hold mappings with attributes that have one,
+		// as pre_start hooks do.
+		for i, entry := range v {
+			switch entry.(type) {
+			case map[string]any, []any:
+				u, err := enforceUnicity(entry, p.Next(fmt.Sprintf("[%d]", i)))
+				if err != nil {
+					return nil, err
+				}
+				v[i] = u
 			}
 		}
 	}
