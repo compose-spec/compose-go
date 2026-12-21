@@ -308,9 +308,87 @@ func TestEnforceUnicityCoversJobsAsServices(t *testing.T) {
 		if !ok || serviceOnly[pattern] {
 			continue
 		}
+		if strings.Contains(string(pattern), ".pre_start.") {
+			continue // hooks are services-only, covered by TestEnforceUnicityCoversPreStartHooks
+		}
 		t.Run(string(pattern), func(t *testing.T) {
 			_, ok := unique[tree.Path("jobs."+rest)]
 			assert.Assert(t, ok, "%s has no counterpart for jobs", pattern)
+		})
+	}
+}
+
+// A pre_start hook has the container specification of a service, not its
+// workload or service-only attributes. Every unicity rule it has must exist
+// for services too, and every container rule of a service must apply to it.
+func TestEnforceUnicityCoversPreStartHooks(t *testing.T) {
+	containerServiceRules := map[tree.Path]bool{
+		"services.*.annotations":               true,
+		"services.*.cap_add":                   true,
+		"services.*.cap_drop":                  true,
+		"services.*.configs":                   true,
+		"services.*.devices":                   true,
+		"services.*.dns":                       true,
+		"services.*.dns_opt":                   true,
+		"services.*.dns_search":                true,
+		"services.*.environment":               true,
+		"services.*.env_file":                  true,
+		"services.*.labels":                    true,
+		"services.*.networks.*.aliases":        true,
+		"services.*.networks.*.link_local_ips": true,
+		"services.*.secrets":                   true,
+		"services.*.sysctls":                   true,
+		"services.*.tmpfs":                     true,
+		"services.*.volumes":                   true,
+	}
+	for pattern := range unique {
+		rest, ok := strings.CutPrefix(string(pattern), "services.*.pre_start.*.")
+		if !ok {
+			continue
+		}
+		t.Run(string(pattern), func(t *testing.T) {
+			servicePattern := tree.Path("services.*." + rest)
+			assert.Assert(t, containerServiceRules[servicePattern], "%s has no container-spec counterpart for services", pattern)
+			assert.Assert(t, unique[tree.Path("services.*.pre_start.*."+rest)] != nil)
+		})
+	}
+	for pattern := range containerServiceRules {
+		t.Run(string(pattern), func(t *testing.T) {
+			_, ok := unique[tree.Path("services.*.pre_start.*."+strings.TrimPrefix(string(pattern), "services.*."))]
+			assert.Assert(t, ok, "%s does not apply to pre_start hooks", pattern)
+		})
+	}
+}
+
+func TestPreStartHookUnicity(t *testing.T) {
+	tests := []struct {
+		name     string
+		attr     string
+		base     string
+		override string
+	}{
+		{name: "volumes", attr: "volumes", base: `[./a:/data, ./b:/data]`, override: `[./b:/data]`},
+		{name: "environment", attr: "environment", base: `[A=1, A=2]`, override: `[A=2]`},
+		{name: "labels", attr: "labels", base: `[a=1, a=2]`, override: `[a=2]`},
+		{name: "env_file", attr: "env_file", base: `[a.env, b.env, a.env]`, override: `[a.env, b.env]`},
+		{name: "secrets", attr: "secrets", base: `[s, {source: s, mode: 0400}]`, override: `[{source: s, mode: 0400}]`},
+		{name: "configs", attr: "configs", base: `[c, {source: c, mode: 0400}]`, override: `[{source: c, mode: 0400}]`},
+		{name: "devices", attr: "devices", base: `[/dev/a:/dev/x, /dev/b:/dev/x]`, override: `[/dev/b:/dev/x]`},
+		{name: "dns", attr: "dns", base: `[1.1.1.1, 1.1.1.1]`, override: `[1.1.1.1]`},
+		{name: "cap_add", attr: "cap_add", base: `[NET_ADMIN, NET_ADMIN]`, override: `[NET_ADMIN]`},
+		{
+			name:     "networks aliases",
+			attr:     "networks:\n          n:\n            aliases",
+			base:     `[a, a]`,
+			override: `[a]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := func(value string) string {
+				return "services:\n  test:\n    image: foo\n    pre_start:\n      - image: bar\n        " + tt.attr + ": " + value + "\n"
+			}
+			assertUnicity(t, doc(tt.base), doc(tt.override))
 		})
 	}
 }
