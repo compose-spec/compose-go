@@ -130,6 +130,71 @@ services:
 	})
 }
 
+// A resource defined differently by two sibling includes is a conflict, not an
+// override: it must be rejected regardless of include order rather than
+// silently resolved in favor of the first include.
+// https://github.com/compose-spec/compose-spec/blob/main/14-include.md
+// https://github.com/docker/compose/issues/14644
+func TestIncludeSiblingConflictIsRejectedRegardlessOfOrder(t *testing.T) {
+	files := map[string]string{
+		"a.yaml": "services:\n  a:\n    image: busybox\nsecrets:\n  token:\n    environment: TOKEN_A\n",
+		"b.yaml": "services:\n  b:\n    image: busybox\nsecrets:\n  token:\n    environment: TOKEN_B\n",
+	}
+	for name, compose := range map[string]string{
+		"a then b": "include:\n  - a.yaml\n  - b.yaml\n",
+		"b then a": "include:\n  - b.yaml\n  - a.yaml\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := includeProject(t, compose, files)
+			assert.ErrorContains(t, err, "secrets.token conflicts with imported resource")
+		})
+	}
+}
+
+// Identical definitions of a resource in sibling includes remain supported:
+// reaching the same definition through several include paths is not a
+// conflict.
+// https://github.com/compose-spec/compose-spec/blob/main/14-include.md
+// https://github.com/docker/compose/issues/14644
+func TestIncludeSiblingIdenticalDefinitions(t *testing.T) {
+	files := map[string]string{
+		"a.yaml": "services:\n  a:\n    image: busybox\nsecrets:\n  token:\n    environment: TOKEN\n",
+		"b.yaml": "services:\n  b:\n    image: busybox\nsecrets:\n  token:\n    environment: TOKEN\n",
+	}
+	p, err := includeProject(t, "include:\n  - a.yaml\n  - b.yaml\n", files)
+	assert.NilError(t, err)
+	assert.Equal(t, p.Secrets["token"].Environment, "TOKEN")
+}
+
+// Sibling includes defining different, non-conflicting attributes of the same
+// resource still merge additively.
+// https://github.com/compose-spec/compose-spec/blob/main/14-include.md
+func TestIncludeSiblingCompatibleDefinitionsMerge(t *testing.T) {
+	files := map[string]string{
+		"a.yaml": "services:\n  app:\n    image: busybox\n",
+		"b.yaml": "services:\n  app:\n    restart: always\n",
+	}
+	p, err := includeProject(t, "include:\n  - a.yaml\n  - b.yaml\n", files)
+	assert.NilError(t, err)
+	app, err := p.GetService("app")
+	assert.NilError(t, err)
+	assert.Equal(t, app.Image, "busybox")
+	assert.Equal(t, app.Restart, "always")
+}
+
+// The parent Compose file still overrides a resource also defined by an
+// included file, including a secret.
+// https://github.com/compose-spec/compose-spec/blob/main/14-include.md
+// https://github.com/docker/compose/issues/14644
+func TestIncludeParentOverridesIncludedSecret(t *testing.T) {
+	files := map[string]string{
+		"a.yaml": "secrets:\n  token:\n    environment: TOKEN_INCLUDED\n",
+	}
+	p, err := includeProject(t, "include:\n  - a.yaml\nsecrets:\n  token:\n    environment: TOKEN_PARENT\n", files)
+	assert.NilError(t, err)
+	assert.Equal(t, p.Secrets["token"].Environment, "TOKEN_PARENT")
+}
+
 func TestIncludeRelative(t *testing.T) {
 	wd, err := filepath.Abs(filepath.Join("testdata", "include"))
 	assert.NilError(t, err)

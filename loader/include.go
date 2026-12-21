@@ -108,13 +108,14 @@ func ApplyInclude(ctx context.Context, workingDir string, environment types.Mapp
 	}
 
 	i := &includer{
-		ctx:         ctx,
-		workingDir:  workingDir,
-		environment: environment,
-		model:       model,
-		options:     options,
-		included:    included,
-		processor:   processor,
+		ctx:               ctx,
+		workingDir:        workingDir,
+		environment:       environment,
+		model:             model,
+		options:           options,
+		included:          included,
+		processor:         processor,
+		importedResources: map[string]map[string]bool{},
 	}
 	for _, r := range includeConfig {
 		if err := i.apply(&r); err != nil {
@@ -143,6 +144,11 @@ type includer struct {
 	// included is the stack of files being included, used to detect cycles
 	included  []string
 	processor PostProcessor
+	// importedResources records the resources contributed by the include
+	// entries applied so far, by section and name, so a conflict between two
+	// sibling includes can be told apart from the parent overriding a resource
+	// of an included file.
+	importedResources map[string]map[string]bool
 }
 
 // apply loads the files of one include entry, and imports their resources
@@ -184,7 +190,7 @@ func (i *includer) apply(r *types.IncludeConfig) error {
 	if err != nil {
 		return err
 	}
-	return importResources(imported, i.model, i.processor)
+	return importResources(imported, i.model, i.processor, i.importedResources)
 }
 
 // resolvePaths replaces the paths of the include entry by the local files
@@ -382,16 +388,16 @@ func (i *includer) loadModel(config types.ConfigDetails, loadOptions *Options, r
 }
 
 // importResources import into model all resources defined by imported, and report error on conflict
-func importResources(source map[string]any, target map[string]any, processor PostProcessor) error {
+func importResources(source map[string]any, target map[string]any, processor PostProcessor, importedResources map[string]map[string]bool) error {
 	for _, key := range []string{"services", "jobs", "volumes", "networks", "secrets", "configs", "models"} {
-		if err := importResource(source, target, key, processor); err != nil {
+		if err := importResource(source, target, key, processor, importedResources); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func importResource(source map[string]any, target map[string]any, key string, processor PostProcessor) error {
+func importResource(source map[string]any, target map[string]any, key string, processor PostProcessor, importedResources map[string]map[string]bool) error {
 	from := source[key]
 	if from != nil {
 		resources, err := expectMapping(from, key)
@@ -406,10 +412,16 @@ func importResource(source map[string]any, target map[string]any, key string, pr
 				return err
 			}
 		}
+		imported := importedResources[key]
+		if imported == nil {
+			imported = map[string]bool{}
+			importedResources[key] = imported
+		}
 		for name, a := range resources {
 			conflict, ok := to[name]
 			if !ok {
 				to[name] = a
+				imported[name] = true
 				continue
 			}
 			if reflect.DeepEqual(a, conflict) {
@@ -417,6 +429,22 @@ func importResource(source map[string]any, target map[string]any, key string, pr
 				// diamond); re-merging identical definitions would append
 				// duplicate entries to list-valued fields.
 				continue
+			}
+			if imported[name] {
+				// A resource imported by an earlier sibling include must not
+				// be silently resolved in favor of one include or the other:
+				// conflicting definitions are rejected, whatever the include
+				// order. Compatible definitions still merge additively.
+				//
+				// https://github.com/compose-spec/compose-spec/blob/main/14-include.md
+				// https://github.com/docker/compose/issues/14644
+				conflictError, err := siblingIncludeConflict(a, conflict, tree.NewPath(key, name))
+				if err != nil {
+					return err
+				}
+				if conflictError {
+					return fmt.Errorf("%s.%s conflicts with imported resource", key, name)
+				}
 			}
 			err := processor.Apply(map[string]any{
 				key: map[string]any{
@@ -436,4 +464,63 @@ func importResource(source map[string]any, target map[string]any, key string, pr
 		target[key] = to
 	}
 	return nil
+}
+
+// siblingIncludeConflict reports whether two definitions of the same resource
+// imported from sibling includes conflict, i.e. merging them is not
+// commutative and the result would depend on include order. A merge error is
+// returned as is so the usual path-specific message is preserved.
+func siblingIncludeConflict(newDefinition, existingDefinition any, path tree.Path) (bool, error) {
+	merged, err := override.MergeYaml(deepClone(newDefinition), deepClone(existingDefinition), path)
+	if err != nil {
+		return false, err
+	}
+	reversed, err := override.MergeYaml(deepClone(existingDefinition), deepClone(newDefinition), path)
+	if err != nil {
+		return true, nil
+	}
+	return !sameMergedValue(merged, reversed), nil
+}
+
+// sameMergedValue compares two merged values, treating sequences as unordered
+// sets: additive merge rules concatenate entries in merge order, so sibling
+// includes contributing distinct entries produce the same sequence in a
+// different order without being in conflict.
+func sameMergedValue(a, b any) bool {
+	switch av := a.(type) {
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for k, v := range av {
+			other, ok := bv[k]
+			if !ok || !sameMergedValue(v, other) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		used := make([]bool, len(bv))
+		for _, v := range av {
+			found := false
+			for i, other := range bv {
+				if !used[i] && sameMergedValue(v, other) {
+					used[i] = true
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(a, b)
+	}
 }
