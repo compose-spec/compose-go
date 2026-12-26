@@ -65,9 +65,11 @@ func TestValidateAllowsXFields(t *testing.T) {
 	config := map[string]any{
 		"services": map[string]any{
 			"bar": map[string]any{
+				"image":         "busybox",
 				"x-extra-stuff": map[string]any{},
 			},
 			"foo": map[string]any{
+				"image": "busybox",
 				"depends_on": map[string]any{
 					"x-dependency": map[string]any{
 						"condition": "service_started",
@@ -92,6 +94,7 @@ func TestValidateAllowsXFields(t *testing.T) {
 		},
 		"secrets": map[string]any{
 			"bar": map[string]any{
+				"file":          "./secret.txt",
 				"x-extra-stuff": map[string]any{},
 			},
 		},
@@ -109,7 +112,8 @@ func TestValidateSecretConfigNames(t *testing.T) {
 		},
 		"secrets": map[string]any{
 			"baz": map[string]any{
-				"name": "foobaz",
+				"name":     "foobaz",
+				"external": true,
 			},
 		},
 	}
@@ -380,6 +384,105 @@ func TestProfilesAndExtendsAreWorkloadAttributes(t *testing.T) {
 				}}})
 				assert.ErrorContains(t, err, attribute.name)
 			})
+		})
+	}
+}
+
+func TestValidateServiceRequiresSource(t *testing.T) {
+	for name, tc := range map[string]struct {
+		service map[string]any
+		wantErr bool
+	}{
+		"empty service": {
+			service: map[string]any{},
+			wantErr: true,
+		},
+		"without image, build, provider, or extends": {
+			service: map[string]any{
+				"ports": []any{"80:80"},
+			},
+			wantErr: true,
+		},
+		"only image": {
+			service: map[string]any{
+				"image": "busybox",
+			},
+		},
+		"only build": {
+			service: map[string]any{
+				"build": ".",
+			},
+		},
+		"only provider": {
+			service: map[string]any{
+				"provider": map[string]any{
+					"type": "custom",
+				},
+			},
+		},
+		"only extends": {
+			service: map[string]any{
+				"extends": "base",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Validate(map[string]any{
+				"services": map[string]any{
+					"app": tc.service,
+				},
+			})
+			if tc.wantErr {
+				assert.Assert(t, err != nil)
+				return
+			}
+			assert.NilError(t, err)
+		})
+	}
+}
+
+func TestValidateSecretRequiresSource(t *testing.T) {
+	for name, tc := range map[string]struct {
+		secret  map[string]any
+		wantErr bool
+	}{
+		"empty secret": {
+			secret:  map[string]any{},
+			wantErr: true,
+		},
+		"file": {
+			secret: map[string]any{
+				"file": "./secret.txt",
+			},
+		},
+		"environment": {
+			secret: map[string]any{
+				"environment": "MY_SECRET",
+			},
+		},
+		"external true": {
+			secret: map[string]any{
+				"external": true,
+			},
+		},
+		"external false": {
+			secret: map[string]any{
+				"external": false,
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Validate(map[string]any{
+				"secrets": map[string]any{
+					"my_secret": tc.secret,
+				},
+			})
+			if tc.wantErr {
+				assert.Assert(t, err != nil)
+				return
+			}
+			assert.NilError(t, err)
 		})
 	}
 }

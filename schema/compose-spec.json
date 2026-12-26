@@ -916,6 +916,28 @@
           "$ref": "#/$defs/workload_spec"
         }
       ],
+      "anyOf": [
+        {
+          "required": [
+            "image"
+          ]
+        },
+        {
+          "required": [
+            "build"
+          ]
+        },
+        {
+          "required": [
+            "provider"
+          ]
+        },
+        {
+          "required": [
+            "extends"
+          ]
+        }
+      ],
       "properties": {
         "deploy": {
           "$ref": "#/$defs/deployment"
@@ -1903,6 +1925,43 @@
           "description": "Driver to use for templating the secret's value."
         }
       },
+      "anyOf": [
+        {
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "required": [
+            "environment"
+          ]
+        },
+        {
+          "required": [
+            "external"
+          ],
+          "properties": {
+            "external": {
+              "anyOf": [
+                {
+                  "const": true
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
       "additionalProperties": false,
       "patternProperties": {
         "^x-": {}
