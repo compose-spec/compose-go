@@ -24,7 +24,7 @@ package tests
 // source."
 
 import (
-	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/loader"
@@ -60,7 +60,7 @@ services:
 			if tc.base != "" {
 				content += "  base:\n    profiles: [disabled_services]\n    " + tc.base + "\n"
 			}
-			p, err := loader.LoadWithContext(context.Background(), types.ConfigDetails{
+			p, err := loader.LoadWithContext(t.Context(), types.ConfigDetails{
 				ConfigFiles: []types.ConfigFile{{Filename: "compose.yml", Content: []byte(content)}},
 			}, func(options *loader.Options) {
 				options.Profiles = []string{"classroom"}
@@ -217,6 +217,55 @@ jobs:
 	expect(jsonP)
 }
 
+// An ssh key with a path is written `id=path`, as `docker buildx build --ssh`
+// reads it, and reads back from the YAML and the JSON the project marshals to,
+// whichever form (list or mapping) it was declared with.
+func TestBuildSSHWithPath(t *testing.T) {
+	for name, ssh := range map[string]string{
+		"a list":    "[default, key1=/tmp/id_rsa, key2=/tmp/other]",
+		"a mapping": "{default: null, key1: /tmp/id_rsa, key2: /tmp/other}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := load(t, "name: test\nservices:\n  foo:\n    build:\n      context: .\n      ssh: "+ssh+"\n")
+
+			expect := func(p *types.Project) {
+				got := map[string]string{}
+				for _, key := range p.Services["foo"].Build.SSH {
+					got[key.ID] = key.Path
+				}
+				assert.DeepEqual(t, got, map[string]string{"default": "", "key1": "/tmp/id_rsa", "key2": "/tmp/other"})
+			}
+			expect(p)
+
+			yamlP, jsonP := roundTrip(t, p)
+			expect(yamlP)
+			expect(jsonP)
+		})
+	}
+
+	// an id with a `=` could not be written as `id=path` and read back as it
+	// was, so it is rejected, like the Docker CLI cannot express it
+	t.Run("an id with an equal sign", func(t *testing.T) {
+		err := loadErr(t, "name: test\nservices:\n  foo:\n    build:\n      context: .\n      ssh: {key: /tmp/plain, 'key=other': /tmp/special}\n")
+		assert.ErrorContains(t, err, "services[foo].build.ssh")
+		assert.ErrorContains(t, err, `invalid ssh key id "key=other"`)
+	})
+
+	// the keys of a mapping have no order: they load, and marshal, in the order
+	// of their ids, so that a round trip is a fixed point
+	t.Run("a stable order", func(t *testing.T) {
+		doc := "name: test\nservices:\n  foo:\n    build:\n      context: .\n      ssh: [default, key1=/tmp/id_rsa, key2=/tmp/other, key3=/tmp/third]\n"
+		for range 20 {
+			loadsAs(t, doc, doc)
+		}
+	})
+
+	t.Run("canonical form", func(t *testing.T) {
+		loadsAs(t, "name: test\nservices:\n  foo:\n    build:\n      context: .\n      ssh: [default=/tmp/id_rsa]\n",
+			"name: test\nservices:\n  foo:\n    build:\n      context: .\n      ssh: [default=/tmp/id_rsa]\n")
+	})
+}
+
 func TestBuildSecrets(t *testing.T) {
 	p := load(t, `
 name: test
@@ -263,4 +312,24 @@ secrets:
 	assert.Equal(t, jobSecrets[0].Source, "secret1")
 	assert.Equal(t, jobSecrets[1].UID, "103")
 	assert.Equal(t, *jobSecrets[1].Mode, types.FileMode(0o440))
+}
+
+// An additional context written as a number or a boolean in a mapping is
+// accepted by the schema, and loads as the text it is written with, as it does
+// in the list form, rather than being rejected.
+// https://github.com/compose-spec/compose-spec/blob/main/build.md#additional_contexts
+func TestBuildAdditionalContextWithScalar(t *testing.T) {
+	p := load(t, "name: test\nservices:\n  foo:\n    build:\n      context: .\n      additional_contexts:\n        number: 1\n        flag: true\n")
+	contexts := p.Services["foo"].Build.AdditionalContexts
+	assert.Equal(t, filepath.Base(contexts["number"]), "1")
+	assert.Equal(t, filepath.Base(contexts["flag"]), "true")
+}
+
+// A build context that is not a string is rejected with an error naming the
+// attribute, even when schema validation is skipped, rather than with the bare
+// type of the value.
+// https://github.com/compose-spec/compose-spec/blob/main/build.md#context
+func TestBuildContextWithNonStringValue(t *testing.T) {
+	err := loadUncheckedErr(t, "name: test\nservices:\n  foo:\n    build:\n      context: 42\n")
+	assert.ErrorContains(t, err, "services.foo.build.context: unexpected type int")
 }

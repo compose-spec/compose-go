@@ -26,7 +26,6 @@ package tests
 // container has started."
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -125,7 +124,7 @@ services:
       - image: busybox
         command: ["echo", "hi"]
 `
-	p, err := loader.LoadWithContext(context.TODO(), types.ConfigDetails{
+	p, err := loader.LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{{Filename: "compose.yml", Content: []byte(yaml)}},
 		Environment: map[string]string{},
 	})
@@ -170,7 +169,7 @@ volumes:
 // Exec hooks (post_start/pre_stop) run inside the service container: they
 // take a command, not a container specification.
 func TestPostStartRejectsContainerSpec(t *testing.T) {
-	_, err := loader.LoadWithContext(context.TODO(), types.ConfigDetails{
+	_, err := loader.LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{{Filename: "compose.yml", Content: []byte(`
 name: test
 services:
@@ -195,7 +194,7 @@ services:
 func TestPreStartResolvedAtLoadTime(t *testing.T) {
 	fullLoad := func(yaml string) *types.Project {
 		t.Helper()
-		p, err := loader.LoadWithContext(context.TODO(), types.ConfigDetails{
+		p, err := loader.LoadWithContext(t.Context(), types.ConfigDetails{
 			ConfigFiles: []types.ConfigFile{{Filename: "compose.yml", Content: []byte(yaml)}},
 			Environment: map[string]string{},
 		})
@@ -254,7 +253,7 @@ volumes:
 }
 
 func TestLayeredInterpolationCasts(t *testing.T) {
-	p, err := loader.LoadWithContext(context.TODO(), types.ConfigDetails{
+	p, err := loader.LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{{Filename: "compose.yml", Content: []byte(`
 name: test
 services:
@@ -277,4 +276,71 @@ jobs:
 	hook := p.Services["test"].PreStart[0]
 	assert.Assert(t, hook.Init != nil && *hook.Init, "hook init must cast to boolean")
 	assert.Equal(t, p.Jobs["migrate"].CPUS, float32(1.5), "job cpus must cast to float")
+}
+
+// A pre_start hook is a container of its own: the amounts it declares are
+// checked like those of a service, a negative memory limit, memory reservation
+// or shared memory size is rejected and mem_swappiness is a percentage.
+func TestPreStartHookAmountsAreChecked(t *testing.T) {
+	for name, tc := range map[string]struct{ attr, value, message string }{
+		"mem_limit":       {"mem_limit", "-1", "must not be negative"},
+		"mem_reservation": {"mem_reservation", "-1", "must not be negative"},
+		"shm_size":        {"shm_size", "-1", "must not be negative"},
+		"mem_swappiness":  {"mem_swappiness", "101", "must be a percentage"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := loadErr(t, "name: test\nservices:\n  foo:\n    image: alpine\n    pre_start:\n      - image: alpine\n        "+tc.attr+": "+tc.value+"\n")
+			assert.ErrorContains(t, err, "services.foo.pre_start.[]."+tc.attr)
+			assert.ErrorContains(t, err, tc.message)
+		})
+	}
+}
+
+// A pre_start hook is a container of its own: it gets the defaults of any
+// container, whatever the syntax it uses. A bind mount creates the host path
+// unless told otherwise, a secret is mounted under /run/secrets and a GPU
+// request without a count asks for all of them. Without them the model of a
+// hook did not survive a round trip (`docker compose config` omits the default
+// create_host_path, which reloaded as false).
+func TestPreStartGetsContainerDefaults(t *testing.T) {
+	p := load(t, `
+name: test
+services:
+  web:
+    image: myapp
+    pre_start:
+      - image: busybox
+        volumes:
+          - ./short:/short
+          - type: bind
+            source: ./long
+            target: /long
+            bind: {}
+          - type: bind
+            source: ./optout
+            target: /optout
+            bind: {create_host_path: false}
+        secrets:
+          - source: pw
+        gpus:
+          - driver: nvidia
+secrets:
+  pw:
+    external: true
+`)
+
+	expect := func(p *types.Project) {
+		hook := p.Services["web"].PreStart[0]
+		assert.Equal(t, len(hook.Volumes), 3)
+		assert.Assert(t, bool(hook.Volumes[0].Bind.CreateHostPath), "short syntax")
+		assert.Assert(t, bool(hook.Volumes[1].Bind.CreateHostPath), "long syntax, default")
+		assert.Assert(t, !bool(hook.Volumes[2].Bind.CreateHostPath), "long syntax, opted out")
+		assert.Equal(t, hook.Secrets[0].Target, "/run/secrets/pw")
+		assert.Equal(t, hook.Gpus[0].Count, types.DeviceCount(-1))
+	}
+	expect(p)
+
+	yamlP, jsonP := roundTrip(t, p)
+	expect(yamlP)
+	expect(jsonP)
 }

@@ -45,7 +45,7 @@ func loadResetYAML(ctx context.Context, configs ...string) (*types.Project, erro
 }
 
 func TestResetRemove(t *testing.T) {
-	p, err := loadResetYAML(context.TODO(), `
+	p, err := loadResetYAML(t.Context(), `
 name: test-reset
 networks:
   test:
@@ -61,7 +61,7 @@ networks:
 }
 
 func TestOverrideReplace(t *testing.T) {
-	p, err := loadResetYAML(context.TODO(), `
+	p, err := loadResetYAML(t.Context(), `
 name: test-override
 networks:
   test:
@@ -167,13 +167,13 @@ x-healthcheck: &healthcheck
     <<: *healthcheck
 `,
 			expectError: true,
-			errorMsg:    "cycle detected: node at path x-healthcheck.egress-service.egress-service references node at path x-healthcheck.egress-service",
+			errorMsg:    "construct errors: line 5: cycle detected: node at path x-healthcheck.egress-service.egress-service references node at path x-healthcheck.egress-service",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := loadResetYAML(context.TODO(), tt.config)
+			_, err := loadResetYAML(t.Context(), tt.config)
 			if tt.expectError {
 				assert.ErrorContains(t, err, tt.errorMsg)
 			} else {
@@ -235,7 +235,7 @@ services:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err := loadResetYAML(ctx, tt.config)
 			if err != nil || tt.errorRequired {
@@ -259,7 +259,7 @@ func TestVisitCounterLimit(t *testing.T) {
 	for i := 0; i < half; i++ {
 		fmt.Fprintf(&sb, "  k%d: v\n", i)
 	}
-	_, err := loadResetYAML(context.TODO(), sb.String())
+	_, err := loadResetYAML(t.Context(), sb.String())
 	assert.ErrorContains(t, err, "exceeds maximum node visit limit")
 }
 
@@ -276,7 +276,7 @@ func TestVisitCounterLimitOverride(t *testing.T) {
 	for i := 0; i < half; i++ {
 		fmt.Fprintf(&sb, "  k%d: v\n", i)
 	}
-	_, err := LoadWithContext(context.TODO(), types.ConfigDetails{
+	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{{Filename: "(inline)", Content: []byte(sb.String())}},
 	}, func(options *Options) {
 		options.SkipNormalization = true
@@ -284,6 +284,23 @@ func TestVisitCounterLimitOverride(t *testing.T) {
 		options.MaxNodeVisits = defaultMaxNodeVisits * 2
 	})
 	assert.NilError(t, err)
+}
+
+// TestVisitCounterLimitOverrideAppliesToIncludes verifies that Options.MaxNodeVisits also
+// applies to included files: an included document must be held to the cap the caller set,
+// not silently fall back to the default (under which this small file would load fine).
+func TestVisitCounterLimitOverrideAppliesToIncludes(t *testing.T) {
+	var keys strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&keys, "  k%d: v\n", i)
+	}
+	_, err := includeProject(t, "include:\n  - small.yaml\n", map[string]string{
+		"small.yaml": "x-data1:\n" + keys.String() + "x-data2:\n" + keys.String(),
+	}, func(options *Options) {
+		options.SkipConsistencyCheck = true
+		options.MaxNodeVisits = 100
+	})
+	assert.ErrorContains(t, err, "exceeds maximum node visit limit (100)")
 }
 
 // TestLargeLegitimateFile verifies that a large but realistic compose file (400 services x 122
@@ -297,14 +314,14 @@ func TestLargeLegitimateFile(t *testing.T) {
 			fmt.Fprintf(&sb, "      KEY_%d: val\n", e)
 		}
 	}
-	_, err := loadResetYAML(context.TODO(), sb.String())
+	_, err := loadResetYAML(t.Context(), sb.String())
 	assert.NilError(t, err)
 }
 
 // TestResetTagWithSharedAlias verifies that a !reset tag inside an anchor is correctly applied
 // at every call site when the anchor is referenced by multiple services.
 func TestResetTagWithSharedAlias(t *testing.T) {
-	p, err := loadResetYAML(context.TODO(), `
+	p, err := loadResetYAML(t.Context(), `
 name: test
 services:
   svc1:
@@ -333,7 +350,7 @@ services:
 // TestOverrideTagWithSharedAlias verifies that a !override tag inside a shared anchor is
 // correctly applied at every call site (exercises the non-nil cached node path in cachedResolve).
 func TestOverrideTagWithSharedAlias(t *testing.T) {
-	p, err := loadResetYAML(context.TODO(), `
+	p, err := loadResetYAML(t.Context(), `
 name: test
 networks:
   net1:
@@ -357,7 +374,7 @@ networks:
 // TestNestedAliasReset verifies that !reset tags propagate correctly through multiple levels
 // of alias indirection, testing transitive subPath computation in the cache relay logic.
 func TestNestedAliasReset(t *testing.T) {
-	p, err := loadResetYAML(context.TODO(), `
+	p, err := loadResetYAML(t.Context(), `
 name: test
 services:
   svc:
@@ -382,7 +399,7 @@ services:
 // TestAliasNodePreservation is a regression-prevention pinning test (B=9, N=8 alias levels).
 // The test must return an aliasing error. A nil error indicates a regression.
 func TestAliasNodePreservation(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, err := loadResetYAML(ctx, `
 name: test
@@ -405,7 +422,7 @@ services:
 // TestDirectAliasWithReset verifies that a !reset anchor used via direct alias assignment
 // (not << merge key) is correctly applied at every call site.
 func TestDirectAliasWithReset(t *testing.T) {
-	p, err := loadResetYAML(context.TODO(), `
+	p, err := loadResetYAML(t.Context(), `
 name: test
 services:
   svc1:
@@ -491,7 +508,7 @@ services:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := loadResetYAML(context.TODO(), tt.config)
+			_, err := loadResetYAML(t.Context(), tt.config)
 			assert.NilError(t, err)
 		})
 	}
@@ -501,7 +518,7 @@ services:
 // resolves to a scalar (neither mapping nor sequence of mappings) is still
 // rejected. Guards against the fix making the parser too permissive.
 func TestMergeKeyAliasToScalarRejected(t *testing.T) {
-	_, err := loadResetYAML(context.TODO(), `
+	_, err := loadResetYAML(t.Context(), `
 name: test
 x-scalar: &s "not-a-map"
 services:
@@ -509,4 +526,40 @@ services:
     <<: *s
 `)
 	assert.ErrorContains(t, err, "map merge requires map")
+}
+
+// `!reset` removes the value it tags: set on the whole document, it would leave
+// nothing to load, which is reported as an error instead of crashing the
+// loader.
+// https://github.com/compose-spec/compose-spec/blob/main/13-merge.md#reset-value
+func TestResetOnWholeDocument(t *testing.T) {
+	for name, files := range map[string][]string{
+		"only file":     {"!reset"},
+		"override file": {"services:\n  a:\n    image: x\n", "!reset {}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadResetYAML(t.Context(), files...)
+			assert.ErrorContains(t, err, "!reset cannot be set on the whole document")
+		})
+	}
+}
+
+// An anchor holding a merge of itself is a cycle, and is reported as one at
+// once. It used to be followed until the node visit limit, with ever longer
+// paths: a file of a few bytes took about a minute to be rejected. The error
+// points at the alias closing the cycle, on the last line of each document.
+func TestResetCycleThroughMergeKey(t *testing.T) {
+	for name, config := range map[string]string{
+		"merge of the anchor itself":   "x: &a\n  <<: *a\n",
+		"merge of a list holding it":   "x: &a\n  <<: [*a]\n",
+		"merge through a nested level": "x: &a\n  y:\n    <<: *a\n",
+		"key containing the merge key": "x: &a\n  a]<<: [*a]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			_, err := loadResetYAML(t.Context(), config)
+			assert.ErrorContains(t, err, fmt.Sprintf("construct errors: line %d: cycle detected", strings.Count(config, "\n")))
+			assert.Assert(t, time.Since(start) < 5*time.Second, "took %s", time.Since(start))
+		})
+	}
 }

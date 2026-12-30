@@ -96,6 +96,55 @@ func Test_WithoutUnnecessaryResources(t *testing.T) {
 	}
 }
 
+// Volumes, networks, secrets and configs used only by a pre_start hook or
+// by an enabled job are still required: those run containers too. A
+// disabled job does not count.
+func Test_WithoutUnnecessaryResourcesKeepsHookAndJobResources(t *testing.T) {
+	p := &Project{
+		Services: Services{
+			"a": {
+				Name: "a",
+				PreStart: []PreStartHook{{ContainerSpec: ContainerSpec{
+					Volumes: []ServiceVolumeConfig{{Type: VolumeTypeVolume, Source: "hookvol", Target: "/d"}},
+				}}},
+			},
+		},
+		Jobs: Jobs{
+			"j": {
+				Name: "j",
+				ContainerSpec: ContainerSpec{
+					Volumes:  []ServiceVolumeConfig{{Type: VolumeTypeVolume, Source: "jobvol", Target: "/d"}},
+					Networks: map[string]*ServiceNetworkConfig{"jobnet": nil},
+					Secrets:  []ServiceSecretConfig{{Source: "jobsecret"}},
+					Configs:  []ServiceConfigObjConfig{{Source: "jobconfig"}},
+				},
+				WorkloadSpec: WorkloadSpec{Build: &BuildConfig{
+					Secrets: []ServiceSecretConfig{{Source: "buildsecret"}},
+				}},
+			},
+		},
+		DisabledJobs: Jobs{
+			"off": {
+				Name: "off",
+				ContainerSpec: ContainerSpec{
+					Volumes: []ServiceVolumeConfig{{Type: VolumeTypeVolume, Source: "offvol", Target: "/d"}},
+				},
+			},
+		},
+		Volumes:  Volumes{"hookvol": {Name: "external-hookvol"}, "jobvol": {Name: "external-jobvol"}, "offvol": {}, "unused": {}},
+		Networks: Networks{"jobnet": {}, "unused": {}},
+		Secrets:  Secrets{"jobsecret": {}, "buildsecret": {}, "unused": {}},
+		Configs:  Configs{"jobconfig": {}, "unused": {}},
+	}
+
+	p = p.WithoutUnnecessaryResources()
+
+	assert.DeepEqual(t, p.Volumes, Volumes{"hookvol": {Name: "external-hookvol"}, "jobvol": {Name: "external-jobvol"}})
+	assert.DeepEqual(t, p.NetworkNames(), []string{"jobnet"})
+	assert.DeepEqual(t, p.SecretNames(), []string{"buildsecret", "jobsecret"})
+	assert.DeepEqual(t, p.ConfigNames(), []string{"jobconfig"})
+}
+
 func Test_WithoutUnresolvedOptionalDependencies(t *testing.T) {
 	p := &Project{
 		Services: Services{
@@ -182,6 +231,83 @@ func Test_ForServicesIgnoreDependencies(t *testing.T) {
 	assert.Equal(t, len(service.DependsOn), 1)
 	_, dependsOn := service.DependsOn["service_2"]
 	assert.Check(t, dependsOn)
+}
+
+// chainProject returns a project of n services, each depending on the previous one.
+func chainProject(n int) *Project {
+	p := &Project{Services: Services{}}
+	for i := range n {
+		name := fmt.Sprintf("svc_%d", i)
+		s := ServiceConfig{Name: name}
+		s.Image = "example/" + name
+		s.Environment = MappingWithEquals{"A": new("a"), "B": new("b"), "C": new("c")}
+		if i > 0 {
+			s.DependsOn = map[string]ServiceDependency{fmt.Sprintf("svc_%d", i-1): {Required: true}}
+		}
+		p.Services[name] = s
+	}
+	return p
+}
+
+// WithSelectedServices keeps the selected services and what they need, disables the others
+// without touching the project it was called on, and leaves no dependency on a disabled service.
+func Test_WithSelectedServicesLeavesOriginalUnchanged(t *testing.T) {
+	p := chainProject(6)
+	selected, err := p.WithSelectedServices([]string{"svc_3"}, IgnoreDependencies)
+	assert.NilError(t, err)
+
+	assert.DeepEqual(t, selected.ServiceNames(), []string{"svc_3"})
+	assert.DeepEqual(t, selected.DisabledServiceNames(), []string{"svc_0", "svc_1", "svc_2", "svc_4", "svc_5"})
+	assert.Equal(t, len(selected.Services["svc_3"].DependsOn), 0)
+
+	assert.Equal(t, len(p.Services), 6)
+	assert.Equal(t, len(p.DisabledServices), 0)
+	assert.Equal(t, len(p.Services["svc_3"].DependsOn), 1)
+
+	// the copy does not share anything with the original
+	selected.Services["svc_3"].Environment["A"] = new("changed")
+	assert.Equal(t, *p.Services["svc_3"].Environment["A"], "a")
+}
+
+// Selecting every service disables nothing, so the project has no disabled services.
+func Test_WithSelectedServicesAllSelected(t *testing.T) {
+	p := chainProject(3)
+	selected, err := p.WithSelectedServices([]string{"svc_2"})
+	assert.NilError(t, err)
+	assert.Equal(t, len(selected.Services), 3)
+	assert.Assert(t, selected.DisabledServices == nil)
+}
+
+// allocsGrowth returns how many times more allocations op takes on a project of 2n services than
+// on one of n services: about 2 when the cost is linear, about 4 when it is quadratic.
+func allocsGrowth(n int, op func(p *Project)) float64 {
+	measure := func(n int) float64 {
+		p := chainProject(n)
+		return testing.AllocsPerRun(3, func() { op(p) })
+	}
+	return measure(2*n) / measure(n)
+}
+
+// Selecting services costs a single copy of the project, not one per disabled service: the
+// allocations grow linearly with the number of services.
+func Test_WithSelectedServicesIsLinear(t *testing.T) {
+	growth := allocsGrowth(100, func(p *Project) {
+		_, err := p.WithSelectedServices([]string{"svc_0"})
+		assert.NilError(t, err)
+	})
+	assert.Assert(t, growth < 3, "allocations grew %.1f times when the services doubled", growth)
+}
+
+// A job without any service dependency disables every service, in one copy of the project.
+func Test_WithSelectedJobWithoutServicesIsLinear(t *testing.T) {
+	growth := allocsGrowth(100, func(p *Project) {
+		p.Jobs = Jobs{"noop": JobConfig{Name: "noop"}}
+		selected, err := p.WithSelectedJob("noop")
+		assert.NilError(t, err)
+		assert.Equal(t, len(selected.Services), 0)
+		assert.Equal(t, len(selected.DisabledServices), len(p.Services))
+	})
+	assert.Assert(t, growth < 3, "allocations grew %.1f times when the services doubled", growth)
 }
 
 func Test_ForServicesCycle(t *testing.T) {
@@ -341,6 +467,171 @@ func Test_ResolveImages_imageVolumes(t *testing.T) {
 	assert.Equal(t, volumes[0].Source, "docker.io/library/alpine:3.19@"+digested)
 	assert.Equal(t, volumes[1].Source, "docker.io/library/builder:latest@"+digested)
 	assert.Equal(t, volumes[2].Source, "vol")
+}
+
+// A `type: image` volume of a pre_start hook is pulled as the one of the service
+// is, so resolving the images of a project pins it to a digest too. It is
+// resolved once when the service, or another hook, mounts the same image.
+// https://github.com/compose-spec/compose-go/issues/985
+func Test_ResolveImages_preStartHookImageVolumes(t *testing.T) {
+	const digested = "sha256:1234567890123456789012345678901234567890123456789012345678901234"
+	var mu sync.Mutex
+	calls := map[string]int{}
+	resolver := func(named reference.Named) (digest.Digest, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls[named.Name()+":"+reference.TagNameOnly(named).(reference.Tagged).Tag()]++
+		return digested, nil
+	}
+	p := &Project{
+		Services: Services{
+			"service_1": {
+				Name: "service_1",
+				ContainerSpec: ContainerSpec{
+					Image:   "alpine:3.20",
+					Volumes: []ServiceVolumeConfig{{Type: VolumeTypeImage, Source: "busybox", Target: "/d"}},
+				},
+				PreStart: []PreStartHook{
+					{ContainerSpec: ContainerSpec{
+						Image: "alpine:3.20",
+						Volumes: []ServiceVolumeConfig{
+							// the volume of the service, which the hook inherits
+							{Type: VolumeTypeImage, Source: "busybox", Target: "/d"},
+							{Type: VolumeTypeImage, Source: "tools:1", Target: "/tools"},
+							{Type: VolumeTypeVolume, Source: "vol", Target: "/vol"},
+						},
+					}},
+					// a hook without volume is left as it is
+					{ContainerSpec: ContainerSpec{Image: "alpine:3.20"}},
+				},
+			},
+		},
+	}
+
+	p, err := p.WithImagesResolved(resolver)
+	assert.NilError(t, err)
+
+	service := p.Services["service_1"]
+	assert.Equal(t, service.Volumes[0].Source, "docker.io/library/busybox:latest@"+digested)
+	hook := service.PreStart[0]
+	assert.Equal(t, hook.Volumes[0].Source, "docker.io/library/busybox:latest@"+digested)
+	assert.Equal(t, hook.Volumes[1].Source, "docker.io/library/tools:1@"+digested)
+	assert.Equal(t, hook.Volumes[2].Source, "vol")
+	assert.Equal(t, len(service.PreStart[1].Volumes), 0)
+	assert.Equal(t, calls["docker.io/library/busybox:latest"], 1, "an image mounted twice is resolved once")
+}
+
+// A job runs from its own image and mounts `type: image` volumes, which are
+// pinned to a digest like the ones of a service when the images of a project are
+// resolved. An image which already has a digest, and a volume which is not an
+// image, are left as they are.
+// https://github.com/compose-spec/compose-go/issues/985
+func Test_ResolveImages_jobs(t *testing.T) {
+	const digested = "sha256:1234567890123456789012345678901234567890123456789012345678901234"
+	const other = "sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	resolver := func(_ reference.Named) (digest.Digest, error) {
+		return digested, nil
+	}
+	p := &Project{
+		Services: Services{
+			"service_1": {Name: "service_1", ContainerSpec: ContainerSpec{Image: "alpine:3.20"}},
+		},
+		Jobs: Jobs{
+			"migrate": {
+				Name: "migrate",
+				ContainerSpec: ContainerSpec{
+					Image: "migrate:2",
+					Volumes: []ServiceVolumeConfig{
+						{Type: VolumeTypeImage, Source: "schema:5", Target: "/schema"},
+						{Type: VolumeTypeVolume, Source: "vol", Target: "/vol"},
+					},
+				},
+			},
+			"pinned": {
+				Name: "pinned",
+				ContainerSpec: ContainerSpec{
+					Image:   "docker.io/library/pinned@" + other,
+					Volumes: []ServiceVolumeConfig{{Type: VolumeTypeImage, Source: "docker.io/library/data@" + other, Target: "/data"}},
+				},
+			},
+		},
+	}
+
+	p, err := p.WithImagesResolved(resolver)
+	assert.NilError(t, err)
+
+	migrate := p.Jobs["migrate"]
+	assert.Equal(t, migrate.Image, "docker.io/library/migrate:2@"+digested)
+	assert.Equal(t, migrate.Volumes[0].Source, "docker.io/library/schema:5@"+digested)
+	assert.Equal(t, migrate.Volumes[1].Source, "vol")
+	pinned := p.Jobs["pinned"]
+	assert.Equal(t, pinned.Image, "docker.io/library/pinned@"+other)
+	assert.Equal(t, pinned.Volumes[0].Source, "docker.io/library/data@"+other)
+}
+
+// Resolving the images returns a new project: the hooks and the jobs of the
+// project it is called on keep the references they had.
+// https://github.com/compose-spec/compose-go/issues/985
+func Test_ResolveImages_leavesTheProjectUnchanged(t *testing.T) {
+	resolver := func(_ reference.Named) (digest.Digest, error) {
+		return "sha256:1234567890123456789012345678901234567890123456789012345678901234", nil
+	}
+	p := &Project{
+		Services: Services{
+			"service_1": {
+				Name:          "service_1",
+				ContainerSpec: ContainerSpec{Image: "alpine:3.20"},
+				PreStart: []PreStartHook{{ContainerSpec: ContainerSpec{
+					Image:   "alpine:3.20",
+					Volumes: []ServiceVolumeConfig{{Type: VolumeTypeImage, Source: "busybox", Target: "/d"}},
+				}}},
+			},
+		},
+		Jobs: Jobs{
+			"migrate": {Name: "migrate", ContainerSpec: ContainerSpec{
+				Image:   "migrate:2",
+				Volumes: []ServiceVolumeConfig{{Type: VolumeTypeImage, Source: "schema:5", Target: "/schema"}},
+			}},
+		},
+	}
+
+	_, err := p.WithImagesResolved(resolver)
+	assert.NilError(t, err)
+
+	assert.Equal(t, p.Services["service_1"].PreStart[0].Volumes[0].Source, "busybox")
+	assert.Equal(t, p.Jobs["migrate"].Image, "migrate:2")
+	assert.Equal(t, p.Jobs["migrate"].Volumes[0].Source, "schema:5")
+}
+
+// An image which cannot be resolved fails the resolution of the project, wherever
+// it is: in a volume of a hook, or in the image or a volume of a job, as it does
+// in the image of a service.
+// https://github.com/compose-spec/compose-go/issues/985
+func Test_ResolveImages_failsOnWhatItCannotResolve(t *testing.T) {
+	resolver := func(named reference.Named) (digest.Digest, error) {
+		if strings.HasPrefix(named.Name(), "docker.io/library/unreachable") {
+			return "", errors.New("registry unreachable")
+		}
+		return "sha256:1234567890123456789012345678901234567890123456789012345678901234", nil
+	}
+	imageVolume := []ServiceVolumeConfig{{Type: VolumeTypeImage, Source: "unreachable", Target: "/d"}}
+
+	for name, p := range map[string]*Project{
+		"volume of a pre_start hook": {Services: Services{"service_1": {
+			Name:          "service_1",
+			ContainerSpec: ContainerSpec{Image: "alpine"},
+			PreStart:      []PreStartHook{{ContainerSpec: ContainerSpec{Image: "alpine", Volumes: imageVolume}}},
+		}}},
+		"image of a job": {Jobs: Jobs{"migrate": {Name: "migrate", ContainerSpec: ContainerSpec{Image: "unreachable"}}}},
+		"volume of a job": {Jobs: Jobs{"migrate": {Name: "migrate", ContainerSpec: ContainerSpec{
+			Image: "alpine", Volumes: imageVolume,
+		}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := p.WithImagesResolved(resolver)
+			assert.ErrorContains(t, err, "registry unreachable")
+		})
+	}
 }
 
 func Test_ResolveImages_preStartHookError(t *testing.T) {

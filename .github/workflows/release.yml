@@ -6,7 +6,13 @@ on:
   workflow_dispatch:
 
 jobs:
+  ci:
+    # a tag must not publish anything unless the full CI is green on it
+    uses: ./.github/workflows/ci.yml
+
   binary:
+    needs:
+      - ci
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -18,7 +24,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       -
         name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: go version
@@ -29,7 +35,7 @@ jobs:
           ls -al bin/
       -
         name: Upload artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: compose-spec-${{ matrix.os }}-${{ matrix.arch }}
           path: ./bin/*
@@ -47,10 +53,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       -
         name: Download artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: bin/
           merge-multiple: true
+      -
+        name: Checksums
+        run: cd bin && sha256sum compose-spec-* > SHA256SUMS
       -
         name: GitHub Release
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1

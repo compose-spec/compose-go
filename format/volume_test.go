@@ -43,6 +43,45 @@ func TestParseVolumeAnonymousVolumeWindows(t *testing.T) {
 	}
 }
 
+// ParseVolume knows nothing of the platform of the engine, as docker/cli's own
+// parser of `-v` (internal/volumespec): a single letter followed by a colon
+// always is a Windows drive, so `a:/data` is the anonymous volume of the path
+// `a:/data` and not the volume `a`, which needs the long syntax.
+func TestParseVolumeSingleLetterIsDrive(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		spec     string
+		expected types.ServiceVolumeConfig
+	}{
+		{
+			name:     "path",
+			spec:     "a:/data",
+			expected: types.ServiceVolumeConfig{Type: "volume", Target: "a:/data", Volume: &types.ServiceVolumeVolume{}},
+		},
+		{
+			name:     "path in upper case",
+			spec:     "C:/data",
+			expected: types.ServiceVolumeConfig{Type: "volume", Target: "C:/data", Volume: &types.ServiceVolumeVolume{}},
+		},
+		{
+			name:     "path and target",
+			spec:     "a:/data:ro",
+			expected: types.ServiceVolumeConfig{Type: "bind", Source: "a:/data", Target: "ro", Bind: &types.ServiceVolumeBind{CreateHostPath: true}},
+		},
+		{
+			name:     "named volume of two letters",
+			spec:     "ab:/data",
+			expected: types.ServiceVolumeConfig{Type: "volume", Source: "ab", Target: "/data", Volume: &types.ServiceVolumeVolume{}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			volume, err := ParseVolume(tc.spec)
+			assert.NilError(t, err)
+			assert.Check(t, is.DeepEqual(tc.expected, volume))
+		})
+	}
+}
+
 func TestParseVolumeTooManyColons(t *testing.T) {
 	_, err := ParseVolume("/foo:/foo:ro:foo")
 	assert.Error(t, err, "invalid spec: /foo:/foo:ro:foo: too many colons")
@@ -434,7 +473,7 @@ func TestParseVolumeWithVariableDefaultValue(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			volume, err := ParseVolume(tc.input)
-			assert.NilError(t, err, fmt.Sprintf("Failed to parse: %s", tc.input))
+			assert.NilError(t, err, "Failed to parse: "+tc.input)
 			assert.Check(t, is.DeepEqual(tc.expected, volume))
 		})
 	}
@@ -484,7 +523,7 @@ func TestParseVolumeWithVariableDefaultValueWindows(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			volume, err := ParseVolume(tc.input)
-			assert.NilError(t, err, fmt.Sprintf("Failed to parse: %s", tc.input))
+			assert.NilError(t, err, "Failed to parse: "+tc.input)
 			assert.Check(t, is.DeepEqual(tc.expected, volume))
 		})
 	}
@@ -533,7 +572,7 @@ func TestParseVolumeWithNestedBraces(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			volume, err := ParseVolume(tc.input)
-			assert.NilError(t, err, fmt.Sprintf("Failed to parse: %s", tc.input))
+			assert.NilError(t, err, "Failed to parse: "+tc.input)
 			assert.Check(t, is.DeepEqual(tc.expected, volume))
 		})
 	}

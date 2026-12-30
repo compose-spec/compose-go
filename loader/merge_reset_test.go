@@ -17,7 +17,6 @@
 package loader
 
 import (
-	"context"
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/types"
@@ -25,7 +24,7 @@ import (
 )
 
 func Test_LoadWithReset(t *testing.T) {
-	p, err := LoadWithContext(context.TODO(), types.ConfigDetails{
+	p, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{
 			{
 				Filename: "base.yml",
@@ -64,8 +63,66 @@ func Test_LoadWithReset(t *testing.T) {
 	})
 }
 
+// Test_LoadWithResetOnKeysNormalizedToSequence is the regression test for
+// docker/compose#11816: when two files contribute the same mapping field
+// (environment, labels, …), merging normalizes it into a "KEY=VALUE" sequence,
+// and a later `!reset` on one of its keys used to be silently ignored.
+func Test_LoadWithResetOnKeysNormalizedToSequence(t *testing.T) {
+	p, err := LoadWithContext(t.Context(), types.ConfigDetails{
+		ConfigFiles: []types.ConfigFile{
+			{
+				Filename: "base.yml",
+				Content: []byte(`
+ name: test
+ services:
+   foo:
+     image: foo
+     environment:
+       FOO: BAR
+       KEEP: ME
+     labels:
+       com.example.foo: bar
+`),
+			},
+			{
+				Filename: "extra.yml",
+				Content: []byte(`
+ services:
+   foo:
+     environment:
+       - ANOTHER=BAR
+       - PASSTHROUGH
+     labels:
+       com.example.extra: bar
+`),
+			},
+			{
+				Filename: "override.yml",
+				Content: []byte(`
+ services:
+   foo:
+     environment:
+       FOO: !reset
+       ANOTHER: !reset
+       PASSTHROUGH: !reset
+     labels:
+       com.example.foo: !reset
+`),
+			},
+		},
+	}, func(options *Options) {
+		options.SkipNormalization = true
+	})
+	assert.NilError(t, err)
+	me := "ME"
+	assert.DeepEqual(t, p.Services["foo"].Environment, types.MappingWithEquals{"KEEP": &me})
+	assert.DeepEqual(t, p.Services["foo"].Labels, types.Labels{"com.example.extra": "bar"})
+}
+
+// A key defined twice in a mapping is reported once, at the position of the
+// second definition: not prefixed with the position of the document root.
 func Test_DuplicateReset(t *testing.T) {
-	_, err := LoadWithContext(context.TODO(), types.ConfigDetails{
+	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{
 			{
 				Filename: "duplicate.yml",
@@ -81,5 +138,5 @@ func Test_DuplicateReset(t *testing.T) {
 	}, func(options *Options) {
 		options.SkipNormalization = true
 	})
-	assert.ErrorContains(t, err, "line 6: mapping key \"command\" already defined at line 5")
+	assert.ErrorContains(t, err, `construct errors: line 6: mapping key "command" already defined at line 5`)
 }

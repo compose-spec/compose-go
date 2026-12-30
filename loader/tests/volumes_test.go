@@ -24,11 +24,54 @@ package tests
 // accessible by service containers."
 
 import (
+	"fmt"
 	"testing"
 
+	"github.com/compose-spec/compose-go/v2/errdefs"
+	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"gotest.tools/v3/assert"
 )
+
+// Hooks and jobs must resolve named volumes and reject conflicting mount targets
+// just like services. See https://github.com/compose-spec/compose-go/issues/982.
+func TestHookAndJobVolumeConsistency(t *testing.T) {
+	for _, container := range []struct{ name, yaml, indent, path, duplicateVolumeError string }{
+		{"pre-start hook", "services:\n  app:\n    image: alpine\n    pre_start:\n      - image: alpine\n", "        ", "services.app.pre_start[0].volumes", "target /data already mounted"},
+		{"job", "jobs:\n  task:\n    image: alpine\n    triggers: {manual: true}\n", "    ", "jobs.task.volumes", ""},
+	} {
+		t.Run(container.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, volumes, errorText string
+				tmpfs                    bool
+			}{
+				{"undefined volume", "[missing:/data]", "undefined volume missing", false},
+				{"same volume targets", "[first:/data, second:/data]", container.duplicateVolumeError, false},
+				{"volume and tmpfs conflict", "[first:/data]", "target /data already mounted", true},
+				{"valid mounts", "[first:/data, /anon, ./local:/bind]", "", false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					yaml := "name: test\nvolumes: {first: {}, second: {}}\n" + container.yaml
+					yaml += fmt.Sprintf("%svolumes: %s\n", container.indent, tc.volumes)
+					if tc.tmpfs {
+						yaml += container.indent + "tmpfs: [/data]\n"
+					}
+					_, err := loader.LoadWithContext(t.Context(), types.ConfigDetails{
+						ConfigFiles: []types.ConfigFile{{Filename: "compose.yml", Content: []byte(yaml)}},
+						WorkingDir:  t.TempDir(),
+					})
+					if tc.errorText == "" {
+						assert.NilError(t, err)
+						return
+					}
+					assert.ErrorIs(t, err, errdefs.ErrInvalid)
+					assert.ErrorContains(t, err, tc.errorText)
+					assert.ErrorContains(t, err, container.path)
+				})
+			}
+		})
+	}
+}
 
 func TestTopLevelVolumes(t *testing.T) {
 	p := load(t, `
@@ -161,4 +204,178 @@ jobs:
 	assert.Equal(t, jvol.Type, "npipe")
 	assert.Equal(t, jvol.Source, "\\\\.\\pipe\\docker_engine")
 	assert.Equal(t, jvol.Target, "\\\\.\\pipe\\docker_engine")
+}
+
+// Spec, short syntax: "`[SOURCE:]TARGET[:MODE]`, where `SOURCE` can be either a
+// host path or volume name." The short syntax is parsed without knowing the
+// platform of the engine, as `docker run -v` does: a single letter followed by
+// a colon always is a Windows drive. `a:/data` is therefore not the volume `a`
+// but an anonymous volume on the path `a:/data`, and a volume named with a
+// single letter has to be declared with the long syntax.
+func TestVolumeShortSyntaxSingleLetterDrive(t *testing.T) {
+	loadsAs(t, `
+name: test
+services:
+  foo:
+    image: alpine
+    volumes:
+      - a:/data
+      - 'C:\Users\me:/home'
+      - C:/Users/me:/work:ro
+      - type: volume
+        source: a
+        target: /logs
+`, `
+name: test
+services:
+  foo:
+    image: alpine
+    volumes:
+      - type: volume
+        target: a:/data
+        volume: {}
+      - type: bind
+        source: 'C:\Users\me'
+        target: /home
+        bind: {}
+      - type: bind
+        source: C:/Users/me
+        target: /work
+        read_only: true
+        bind: {}
+      - type: volume
+        source: a
+        target: /logs
+`)
+}
+
+// The `mode` of a `tmpfs` mount accepts the same values as the Docker CLI: a
+// number is read as written, and a string is read as an octal number, as
+// `--mount type=tmpfs,tmpfs-mode=1777` does. Both are canonicalized to a
+// number, whether the mount is declared by a service or by a job.
+//
+// Spec: "mode: the file mode for the tmpfs mount as Unix permission bits as an
+// octal number", a number or a string in the schema:
+//
+//	https://github.com/compose-spec/compose-spec/blob/main/container_spec.md#volumes
+func TestTmpfsMode(t *testing.T) {
+	// the canonical form of a job states its name
+	document := func(mode string, canonical ...bool) string {
+		jobName := ""
+		if len(canonical) > 0 {
+			jobName = `
+    name: foo`
+		}
+		const container = `
+    image: alpine
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          mode: `
+		return `
+name: test
+services:
+  foo:` + container + mode + `
+jobs:
+  foo:
+    triggers:
+      manual: true` + jobName + container + mode
+	}
+
+	for _, tc := range []struct {
+		name, mode, want string
+	}{
+		{"octal string", `"1777"`, "1023"},
+		{"octal string with a leading zero", `"01777"`, "1023"},
+		{"octal string of a regular mode", `"0755"`, "493"},
+		{"largest octal string", `"37777777777"`, "4294967295"},
+		{"YAML octal integer", `01777`, "1023"},
+		{"YAML integer is decimal", `1777`, "1777"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loadsAs(t, document(tc.mode), document(tc.want, true))
+		})
+	}
+
+	// A zero mode is the default one, which the canonical form omits.
+	t.Run("zero string", func(t *testing.T) {
+		p := load(t, document(`"0"`))
+		assert.Equal(t, p.Services["foo"].Volumes[0].Tmpfs.Mode, uint32(0))
+	})
+
+	// An octal string reaching the model through an interpolation is read the
+	// same way as one written in the file.
+	t.Run("interpolated octal string", func(t *testing.T) {
+		p := loadWithEnv(t, document("${MODE}"), map[string]string{"MODE": "1777"})
+		assert.Equal(t, p.Services["foo"].Volumes[0].Tmpfs.Mode, uint32(0o1777))
+		assert.Equal(t, p.Jobs["foo"].Volumes[0].Tmpfs.Mode, uint32(0o1777))
+	})
+
+	// The canonical number marshals back to the same mode, in YAML and JSON.
+	t.Run("round trip", func(t *testing.T) {
+		p := load(t, document(`"1777"`))
+		fromYAML, fromJSON := roundTrip(t, p)
+		for _, rt := range []*types.Project{fromYAML, fromJSON} {
+			assert.Equal(t, rt.Services["foo"].Volumes[0].Tmpfs.Mode, uint32(0o1777))
+			assert.Equal(t, rt.Jobs["foo"].Volumes[0].Tmpfs.Mode, uint32(0o1777))
+		}
+	})
+
+	// The mode is read the same way when the mount comes from a merged file or
+	// from an extended service.
+	t.Run("merge", func(t *testing.T) {
+		loadFilesAs(t, []string{document(`"0755"`), document(`"1777"`)}, document("1023", true))
+	})
+	t.Run("extends", func(t *testing.T) {
+		loadsAs(t, `
+name: test
+services:
+  base:
+    image: alpine
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          mode: "1777"
+  foo:
+    extends:
+      service: base
+`, `
+name: test
+services:
+  base:
+    image: alpine
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          mode: 1023
+  foo:
+    image: alpine
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          mode: 1023
+`)
+	})
+
+	// A string the Docker CLI rejects (not an octal number, a sign, a prefix,
+	// a blank) is rejected too, with the path of the attribute (the service or the
+	// job, whichever is transformed first).
+	for _, tc := range []struct{ name, mode string }{
+		{"not a number", `"abc"`},
+		{"negative", `"-1"`},
+		{"0o prefix", `"0o1777"`},
+		{"trailing blank", `"1777 "`},
+		{"not an octal digit", `"1778"`},
+		{"empty", `""`},
+	} {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			err := loadErr(t, document(tc.mode))
+			assert.ErrorContains(t, err, ".foo.volumes.[].tmpfs.mode")
+			assert.ErrorContains(t, err, "must be an octal number")
+		})
+	}
 }

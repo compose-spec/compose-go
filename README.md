@@ -1,6 +1,6 @@
 # compose-go
 [![Continuous integration](https://github.com/compose-spec/compose-go/actions/workflows/ci.yml/badge.svg)](https://github.com/compose-spec/compose-go/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/compose-spec/compose-go.svg)](https://pkg.go.dev/github.com/compose-spec/compose-go)
+[![Go Reference](https://pkg.go.dev/badge/github.com/compose-spec/compose-go/v2.svg)](https://pkg.go.dev/github.com/compose-spec/compose-go/v2)
 
 Go reference library for parsing and loading Compose files as specified by the
 [Compose specification](https://github.com/compose-spec/compose-spec).
@@ -77,12 +77,7 @@ make lint
 
 Check the license headers
 ```bash
-make check_license
-```
-
-Check the `compose-spec.json` file is sync with the `compose-spec` repository
-```bash
-make check_compose_spec
+make check-license
 ```
 
 ## Used by

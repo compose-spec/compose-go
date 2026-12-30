@@ -17,7 +17,6 @@
 package loader
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -183,7 +182,7 @@ services:
 
 	t.Run("reports findings from the loaded model", func(t *testing.T) {
 		var reported []UnsupportedAttribute
-		_, err := LoadWithContext(context.Background(), buildConfigDetails(yaml, nil),
+		_, err := LoadWithContext(t.Context(), buildConfigDetails(yaml, nil),
 			WithUnsupportedAttributesCheck(patterns, func(findings []UnsupportedAttribute) {
 				reported = findings
 			}),
@@ -196,7 +195,7 @@ services:
 	t.Run("callback with no patterns runs but finds nothing", func(t *testing.T) {
 		var reported []UnsupportedAttribute
 		called := false
-		_, err := LoadWithContext(context.Background(), buildConfigDetails(yaml, nil),
+		_, err := LoadWithContext(t.Context(), buildConfigDetails(yaml, nil),
 			WithUnsupportedAttributesCheck(nil, func(findings []UnsupportedAttribute) {
 				called = true
 				reported = findings
@@ -229,7 +228,7 @@ services:
 
 		var calls int
 		var reported []UnsupportedAttribute
-		_, err := LoadWithContext(context.Background(), types.ConfigDetails{
+		_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 			WorkingDir:  tmpdir,
 			ConfigFiles: []types.ConfigFile{{Filename: path}},
 		},
@@ -257,7 +256,7 @@ func TestDetectUnsupportedAttributes_SupportedAllowlist(t *testing.T) {
 	})
 
 	var reported []UnsupportedAttribute
-	_, err := LoadWithContext(context.Background(), types.ConfigDetails{
+	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{{Filename: "compose.yaml", Content: []byte(`
 services:
   app:
@@ -334,7 +333,7 @@ func TestDetectUnsupportedAttributes_CombinedRules(t *testing.T) {
 // allowlist introduces no false positives on canonical forms.
 func TestDetectUnsupportedAttributes_AllowlistNoFalsePositives(t *testing.T) {
 	var reported []UnsupportedAttribute
-	_, err := LoadWithContext(context.Background(), types.ConfigDetails{
+	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
 		ConfigFiles: []types.ConfigFile{{Filename: "compose.yaml", Content: []byte(`
 services:
   db:
@@ -363,4 +362,39 @@ networks:
 	}))
 	assert.NilError(t, err)
 	assert.Assert(t, is.Len(reported, 0))
+}
+
+// The options of `storage_opt` are declared by the specification, on a
+// service, on a `pre_start` hook and on a job alike: the complete inventory
+// must not report any of them as an attribute the runtime does not know
+// (docker/compose#14505).
+func TestDetectUnsupportedAttributes_StorageOptKeysAreSupported(t *testing.T) {
+	var reported []UnsupportedAttribute
+	_, err := LoadWithContext(t.Context(), types.ConfigDetails{
+		ConfigFiles: []types.ConfigFile{{Filename: "compose.yaml", Content: []byte(`
+services:
+  app:
+    image: alpine
+    storage_opt:
+      size: 1G
+    pre_start:
+      - command: ["true"]
+        storage_opt:
+          size: 2G
+jobs:
+  nightly:
+    image: alpine
+    triggers:
+      manual: true
+    storage_opt:
+      size: 3G
+`)}},
+	}, func(options *Options) {
+		options.SetProjectName("storage-opt", true)
+		options.ResolvePaths = false
+	}, WithSupportedAttributes(schema.AttributePaths(), func(found []UnsupportedAttribute) {
+		reported = found
+	}))
+	assert.NilError(t, err)
+	assert.Assert(t, is.Len(reported, 0), "reported: %v", reported)
 }

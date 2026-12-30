@@ -69,3 +69,40 @@ func TestPathMatches(t *testing.T) {
 		})
 	}
 }
+
+// Path.Matches runs for every node against every pattern of a table: it must
+// not allocate, or the garbage it produces dominates the cost of loading a
+// large Compose file.
+func TestPathMatchesDoesNotAllocate(t *testing.T) {
+	path := NewPath("services", "web", "deploy", "resources", "limits", "memory")
+	patterns := []Path{
+		"services.*.deploy.resources.limits.memory", // match
+		"services.*.deploy.resources.limits.cpus",   // same depth, last segment differs
+		"services.*.ports.[]",                       // shorter
+		"services.*.deploy.resources.limits.memory.x",
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		for _, pattern := range patterns {
+			path.Matches(pattern)
+		}
+	})
+	assert.Check(t, is.Equal(allocs, 0.0))
+}
+
+func BenchmarkPathMatches(b *testing.B) {
+	path := NewPath("services", "web", "deploy", "resources", "limits", "memory")
+	patterns := map[string]Path{
+		"match":          "services.*.deploy.resources.limits.memory",
+		"differs-early":  "networks.*.driver_opts.*.x.y",
+		"differs-late":   "services.*.deploy.resources.limits.cpus",
+		"different-size": "services.*.ports.[]",
+	}
+	for name, pattern := range patterns {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				path.Matches(pattern)
+			}
+		})
+	}
+}

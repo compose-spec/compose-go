@@ -307,3 +307,79 @@ func TestSchema(t *testing.T) {
 	_, err = compiler.Compile("compose-spec.json")
 	assert.NilError(t, err)
 }
+
+// A job can extend another job, with the same syntax as a service: a name, or
+// a name and a file. The loader resolves extends before validating the model,
+// but the schema must accept the attribute for any tool validating a raw file.
+func TestValidateJobExtends(t *testing.T) {
+	job := func(extends any) map[string]any {
+		return map[string]any{
+			"jobs": map[string]any{
+				"nightly": map[string]any{
+					"extends":  extends,
+					"triggers": map[string]any{"manual": true},
+				},
+			},
+		}
+	}
+	for name, tc := range map[string]struct {
+		extends any
+		err     string
+	}{
+		"a name":              {extends: "base"},
+		"a name and a file":   {extends: map[string]any{"service": "base", "file": "base.yaml"}},
+		"a file without name": {extends: map[string]any{"file": "base.yaml"}, err: "jobs.nightly.extends"},
+		"a number":            {extends: 1, err: "jobs.nightly.extends"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Validate(job(tc.extends))
+			if tc.err == "" {
+				assert.NilError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tc.err)
+		})
+	}
+}
+
+// profiles and extends are attributes of the workload specification: a service
+// and a job have them, a pre_start init container, which only has the container
+// specification, does not.
+func TestProfilesAndExtendsAreWorkloadAttributes(t *testing.T) {
+	for _, attribute := range []struct {
+		name  string
+		value any
+	}{
+		{name: "profiles", value: []any{"debug"}},
+		{name: "extends", value: "base"},
+	} {
+		t.Run(attribute.name, func(t *testing.T) {
+			for name, project := range map[string]map[string]any{
+				"service": {"services": map[string]any{"a": map[string]any{
+					"image":        "busybox",
+					attribute.name: attribute.value,
+				}}},
+				"job": {"jobs": map[string]any{"a": map[string]any{
+					"image":        "busybox",
+					"triggers":     map[string]any{"manual": true},
+					attribute.name: attribute.value,
+				}}},
+			} {
+				t.Run(name, func(t *testing.T) {
+					assert.NilError(t, Validate(project))
+				})
+			}
+
+			t.Run("pre_start", func(t *testing.T) {
+				err := Validate(map[string]any{"services": map[string]any{"a": map[string]any{
+					"image": "busybox",
+					"pre_start": []any{map[string]any{
+						"image":        "busybox",
+						attribute.name: attribute.value,
+					}},
+				}}})
+				assert.ErrorContains(t, err, attribute.name)
+			})
+		})
+	}
+}

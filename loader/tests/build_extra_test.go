@@ -146,6 +146,31 @@ jobs:
 	expect(jsonP)
 }
 
+// build.shm_size is a byte value like the service attribute of the same name:
+// a number with an integer value is a number of bytes, and a number that is
+// not (or does not fit in 64 bits) is rejected rather than silently read as 0.
+func TestBuildShmSizeNumbers(t *testing.T) {
+	build := func(value string) string {
+		return "name: test\nservices:\n  foo:\n    build:\n      context: .\n      shm_size: " + value + "\n"
+	}
+
+	t.Run("an integer value", func(t *testing.T) {
+		loadsAs(t, build("1e3"), build(`"1000"`))
+	})
+
+	t.Run("a fraction", func(t *testing.T) {
+		err := loadErr(t, build("1.5"))
+		assert.ErrorContains(t, err, "build.shm_size")
+		assert.ErrorContains(t, err, "must be a integer or string")
+	})
+
+	t.Run("a number beyond 64 bits", func(t *testing.T) {
+		err := loadErr(t, build("9223372036854775808"))
+		assert.ErrorContains(t, err, "build.shm_size")
+		assert.ErrorContains(t, err, "out of range")
+	})
+}
+
 func TestBuildIsolation(t *testing.T) {
 	p := load(t, `
 name: test
@@ -280,4 +305,25 @@ jobs:
 	assert.DeepEqual(t, p.Services["list"].Build.NoCacheFilter, types.StringList{"foo", "bar"})
 	assert.DeepEqual(t, p.Jobs["string"].Build.NoCacheFilter, types.StringList{"foo"})
 	assert.DeepEqual(t, p.Jobs["list"].Build.NoCacheFilter, types.StringList{"foo", "bar"})
+}
+
+// A negative size is rejected, like the Docker CLI does for the equivalent flag
+// (docker build --shm-size).
+func TestBuildShmSizeNotNegative(t *testing.T) {
+	for name, value := range map[string]string{
+		"a negative number":         `-1`,
+		"a negative numeric string": `"-1"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := loadErr(t, "name: test\nservices:\n  foo:\n    build:\n      context: .\n      shm_size: "+value+"\n")
+			assert.ErrorContains(t, err, "build.shm_size")
+			assert.ErrorContains(t, err, "must not be negative")
+		})
+	}
+
+	t.Run("a job", func(t *testing.T) {
+		err := loadErr(t, "name: test\njobs:\n  foo:\n    triggers:\n      manual: true\n    build:\n      context: .\n      shm_size: -1\n")
+		assert.ErrorContains(t, err, "jobs.foo.build.shm_size")
+		assert.ErrorContains(t, err, "must not be negative")
+	})
 }
